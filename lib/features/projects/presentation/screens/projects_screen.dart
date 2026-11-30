@@ -288,15 +288,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
 
     if (newTitle != null && newTitle.trim().isNotEmpty) {
       try {
-        final projectData = await widget.repository.loadProject(project.id);
-        if (projectData != null) {
-          await widget.repository.saveProject(
-            projectId: project.id,
-            title: newTitle.trim(),
-            state: projectData.state,
-            thumbnailBytes: null,
-          );
-        }
+        // One locked read-modify-write: can't overwrite a concurrent editor save.
+        await widget.repository.updateProject(
+          project.id,
+          title: newTitle.trim(),
+        );
       } catch (e) {
         debugPrint('Error renaming project: $e');
       }

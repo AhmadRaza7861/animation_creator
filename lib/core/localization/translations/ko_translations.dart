@@ -1,6 +1,7 @@
 // KO Translations
 const Map<String, String> koTranslations = {
   'active': '활성',
+  'projectLoadFailedMessage': '이 프로젝트를 열 수 없습니다. 원본 파일은 그대로 보존되며, 새 그림은 새 프로젝트로 저장됩니다.',
   'add': '추가',
   'addAsSticker': '스티커로 추가',
   'addAudio': '오디오 파일 추가',

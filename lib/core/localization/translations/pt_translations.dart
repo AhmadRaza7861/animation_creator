@@ -1,6 +1,7 @@
 // PT Translations
 const Map<String, String> ptTranslations = {
   'active': 'ATIVO',
+  'projectLoadFailedMessage': 'Não foi possível abrir este projeto. Seu arquivo original foi mantido sem alterações; os novos desenhos serão salvos como um novo projeto.',
   'add': 'Adicionar',
   'addAsSticker': 'Adicionar como Adesivo',
   'addAudio': 'Adicionar Áudio',

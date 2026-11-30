@@ -1,6 +1,7 @@
 // FR Translations
 const Map<String, String> frTranslations = {
   'active': 'ACTIF',
+  'projectLoadFailedMessage': 'Impossible d’ouvrir ce projet. Ton fichier d’origine est conservé intact ; les nouveaux dessins seront enregistrés dans un nouveau projet.',
   'add': 'Ajouter',
   'addAsSticker': 'Ajouter comme autocollant',
   'addAudio': 'Ajouter un audio',

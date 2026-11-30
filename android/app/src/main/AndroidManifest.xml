@@ -46,6 +46,9 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Impeller is chosen per device in MainActivity.getFlutterShellArgs()
+             (disabled only on MediaTek/Unisoc chipsets). Don't add a global
+             EnableImpeller entry here: it would apply to every device. -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-3545449595730823~6464156281" />

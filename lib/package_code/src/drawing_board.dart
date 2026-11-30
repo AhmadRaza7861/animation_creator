@@ -48,6 +48,7 @@ class DrawingBoard extends StatefulWidget {
     this.enablePalmRejection = false,
     this.foreground,
     this.isDrawingEnabled = true,
+    this.onTwoFingerTap,
     this.isGridEnabled = false,
     this.gridOpacity = 0.25,
     this.gridVerticalSpacing = 80.0,
@@ -132,6 +133,14 @@ class DrawingBoard extends StatefulWidget {
 
   /// 是否允许绘制
   final bool isDrawingEnabled;
+
+  /// Called for a quick two-finger tap (both fingers down and up within
+  /// [kTwoFingerTapMaxDuration], barely moving). Used for Undo, like
+  /// Procreate/ibisPaint. Never fires during pinch-zoom or panning.
+  final VoidCallback? onTwoFingerTap;
+
+  static const Duration kTwoFingerTapMaxDuration = Duration(milliseconds: 300);
+  static const double kTwoFingerTapMaxMove = 20.0;
 
   final bool isGridEnabled;
   final double gridOpacity;
@@ -221,6 +230,46 @@ class _DrawingBoardState extends State<DrawingBoard> {
   Map<int, Offset> _lastPointers = <int, Offset>{};
   bool _isNavigating = false;
 
+  // Two-finger tap detection (one gesture = first finger down → last up).
+  final Map<int, Offset> _tapDownPositions = <int, Offset>{};
+  Duration? _tapGestureStart; // event timestamps (monotonic, testable)
+  int _tapMaxPointers = 0;
+  bool _tapCandidate = false;
+
+  void _tapTrackDown(PointerDownEvent e, bool isFirstPointer) {
+    if (isFirstPointer) {
+      _tapGestureStart = e.timeStamp;
+      _tapDownPositions.clear();
+      _tapMaxPointers = 0;
+      _tapCandidate = true;
+    }
+    _tapDownPositions[e.pointer] = e.localPosition;
+    if (_activePointers.length > _tapMaxPointers) {
+      _tapMaxPointers = _activePointers.length;
+    }
+  }
+
+  void _tapTrackMove(PointerMoveEvent e) {
+    final Offset? down = _tapDownPositions[e.pointer];
+    if (down != null &&
+        (e.localPosition - down).distance > DrawingBoard.kTwoFingerTapMaxMove) {
+      _tapCandidate = false; // a pan/zoom/stroke, not a tap
+    }
+  }
+
+  void _tapTrackAllUp(Duration now) {
+    final Duration? start = _tapGestureStart;
+    final bool isTap = _tapCandidate &&
+        _tapMaxPointers == 2 &&
+        start != null &&
+        now - start <= DrawingBoard.kTwoFingerTapMaxDuration;
+    _tapCandidate = false;
+    _tapGestureStart = null;
+    if (isTap) {
+      widget.onTwoFingerTap?.call();
+    }
+  }
+
   TransformationController get _effectiveTransformController =>
       widget.transformationController ?? _internalTransformController;
 
@@ -237,7 +286,9 @@ class _DrawingBoardState extends State<DrawingBoard> {
   }
 
   void _onPointerDown(PointerDownEvent event) {
+    final bool isFirstPointer = _activePointers.isEmpty;
     _activePointers[event.pointer] = event.localPosition;
+    _tapTrackDown(event, isFirstPointer);
     final int count = _activePointers.length;
     final bool canNavigateBoard =
         widget.boardPanEnabled || widget.boardScaleEnabled || widget.boardRotateEnabled;
@@ -264,6 +315,7 @@ class _DrawingBoardState extends State<DrawingBoard> {
 
   void _onPointerMove(PointerMoveEvent event) {
     _activePointers[event.pointer] = event.localPosition;
+    _tapTrackMove(event);
 
     if (_isNavigating && _activePointers.length >= 2) {
       _handleMultiTouchTransform();
@@ -278,6 +330,9 @@ class _DrawingBoardState extends State<DrawingBoard> {
   void _onPointerUp(PointerUpEvent event) {
     _activePointers.remove(event.pointer);
     final int count = _activePointers.length;
+    if (count == 0) {
+      _tapTrackAllUp(event.timeStamp);
+    }
 
     if (count == 0) {
       _isNavigating = false;
@@ -310,6 +365,7 @@ class _DrawingBoardState extends State<DrawingBoard> {
 
   void _onPointerCancel(PointerCancelEvent event) {
     _activePointers.remove(event.pointer);
+    _tapCandidate = false; // cancelled gestures never count as taps
     final int count = _activePointers.length;
 
     if (count == 0) {

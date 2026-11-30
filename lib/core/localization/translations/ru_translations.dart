@@ -1,6 +1,7 @@
 // RU Translations
 const Map<String, String> ruTranslations = {
   'active': 'АКТИВНЫЙ',
+  'projectLoadFailedMessage': 'Не удалось открыть этот проект. Исходный файл сохранён без изменений; новые рисунки будут сохранены как новый проект.',
   'add': 'Добавить',
   'addAsSticker': 'Добавить как стикер',
   'addAudio': 'Добавить аудио',

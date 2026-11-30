@@ -1,6 +1,7 @@
 // VI Translations
 const Map<String, String> viTranslations = {
   'active': 'ĐANG CHỌN',
+  'projectLoadFailedMessage': 'Không thể mở dự án này. Tệp gốc của bạn được giữ nguyên; các bản vẽ mới sẽ được lưu thành dự án mới.',
   'add': 'Thêm',
   'addAsSticker': 'Thêm dưới dạng nhãn dán',
   'addAudio': 'Thêm âm thanh',

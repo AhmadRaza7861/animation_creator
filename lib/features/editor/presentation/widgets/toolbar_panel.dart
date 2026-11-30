@@ -45,16 +45,20 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
   }
 
   Future<ui.Image> _getFileImage(String path) async {
-    final Completer<ui.Image> completer = Completer<ui.Image>();
     final File file = File(path);
     if (!await file.exists()) {
       throw Exception('Image file does not exist at $path');
     }
     final Uint8List bytes = await file.readAsBytes();
-    ui.decodeImageFromList(bytes, (ui.Image img) {
-      completer.complete(img);
-    });
-    return completer.future;
+    // decodeImageFromList never calls back for a damaged/unsupported image,
+    // which froze the import forever. instantiateImageCodec throws instead,
+    // and the caller's try/catch handles it.
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   Future<void> _showExportBottomSheet(WidgetRef ref) async {
@@ -1441,10 +1445,11 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
       },
     );
 
-    if (selectedOption == null || !mounted) return;
+    if (selectedOption == null || !mounted || !context.mounted) return;
 
     await AdManager.showImportInterstitialIfEnabled();
-    if (!mounted) return;
+    // `context` is a parameter: check IT, not just this State.
+    if (!mounted || !context.mounted) return;
 
     if (selectedOption == 'video') {
       await VideoImportHelper.importVideo(
@@ -1461,13 +1466,13 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
           maxHeight: 2560,
           imageQuality: 95,
         );
-        if (file != null && mounted) {
+        if (file != null && mounted && context.mounted) {
           final ui.Image image = await _getFileImage(file.path);
           controller.addImageSticker(image, imageUrl: file.path);
         }
       } catch (e) {
         debugPrint('Error picking sticker image: $e');
-        if (mounted) {
+        if (mounted && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('Could not pick image: $e'),

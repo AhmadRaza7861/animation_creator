@@ -246,27 +246,24 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
       if (widget.projectId != null) {
         try {
-          final project = await widget.repository.loadProject(widget.projectId!);
-          if (project != null) {
-            final Map<String, dynamic> newState =
-                Map<String, dynamic>.from(project.state);
-            newState['globalBackground'] = {
-              'color': _backgroundColor.value,
-              'imagePath': _backgroundImagePath,
-              'imageOpacity': 1.0,
-              'pattern': _backgroundPattern,
-            };
-            newState['fps'] = _fps;
-            newState['exportType'] = _exportType;
-            newState['enableStickers'] = _enableStickers;
-
-            await widget.repository.saveProject(
-              projectId: widget.projectId,
-              title: title,
-              state: newState,
-              thumbnailBytes: null, // Keep existing thumbnail
-            );
-
+          // One locked read-modify-write: can't overwrite a concurrent editor save.
+          final bool updated = await widget.repository.updateProject(
+            widget.projectId!,
+            title: title,
+            transformState: (Map<String, dynamic> newState) {
+              newState['globalBackground'] = {
+                'color': _backgroundColor.value,
+                'imagePath': _backgroundImagePath,
+                'imageOpacity': 1.0,
+                'pattern': _backgroundPattern,
+              };
+              newState['fps'] = _fps;
+              newState['exportType'] = _exportType;
+              newState['enableStickers'] = _enableStickers;
+              return newState;
+            },
+          );
+          if (updated) {
             if (mounted) {
               Navigator.pop(context, true);
             }
@@ -479,8 +476,12 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
       //backgroundColor: AppColors.background,
       appBar: AppBar(
         leading: const AppBackButton(),
+        // Editing an existing project used to say "New Project" /
+        // "Create Project", making users think they'd create a duplicate.
         title: Text(
-          StringConstants.new_project,
+          widget.projectId != null
+              ? context.tr('projectSettings')
+              : StringConstants.new_project,
           style: const TextStyle(
             color: ColorConstants.darkText,
             fontWeight: FontWeight.w700,
@@ -1091,7 +1092,9 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
               // 6. Apply Button
               PrimaryButton(
-                text: StringConstants.crate_project,
+                text: widget.projectId != null
+                    ? context.tr('save')
+                    : StringConstants.crate_project,
                 onPressed: _createProject,
               ),
               const SizedBox(height: 32),

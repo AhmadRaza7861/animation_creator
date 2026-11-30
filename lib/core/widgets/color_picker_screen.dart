@@ -63,15 +63,9 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
   void initState() {
     super.initState();
     final color = widget.initialColor;
-    final hct = Hct.fromInt(color.value);
-    _hue = hct.hue;
-    _chroma = hct.chroma;
-    _tone = hct.tone;
     _opacity = widget.initialOpacity;
-
-    final hsv = HSVColor.fromColor(color);
-    _saturation = hsv.saturation;
-    _value = hsv.value;
+    _hue = 0;
+    _applyRgb(color);
 
     _hexController = TextEditingController(text: _colorToHex(color, _opacity));
     _opacityController = TextEditingController(text: '${(_opacity * 100).round()}%');
@@ -109,9 +103,41 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
     return '#$alphaHex$redHex$greenHex$blueHex';
   }
 
+  /// `_hue` / `_saturation` / `_value` are the HSV model that drives the
+  /// colour square, the Hue slider and [_currentColor]. `_chroma` / `_tone`
+  /// are HCT values derived from that colour for the Tone slider/palettes.
+  ///
+  /// Previously `_hue` held the HCT hue but was used as an HSV hue: picking
+  /// blue #1E88E5 drew violet #541EE5, and every reopen of the picker drifted
+  /// the colour further (found on a Samsung A10).
+  void _applyRgb(Color rgb) {
+    final HSVColor hsv = HSVColor.fromColor(rgb);
+    // Greys have no hue: keep the current one so the slider doesn't jump.
+    if (hsv.saturation > 0.0001 && hsv.value > 0.0001) {
+      _hue = hsv.hue;
+    }
+    _saturation = hsv.saturation;
+    _value = hsv.value;
+    final Hct hct = Hct.fromInt(rgb.withAlpha(255).value);
+    _chroma = hct.chroma;
+    _tone = hct.tone;
+  }
+
+  /// HCT hue of the current colour (for the Tone slider and palettes).
+  double get _hctHue => Hct.fromInt(_currentColor.withAlpha(255).value).hue;
+
+  /// Sets an exact colour (presets, tonal palette, hex input).
+  void _setColor(Color rgb, {double? opacity}) {
+    setState(() {
+      if (opacity != null) _opacity = opacity;
+      _applyRgb(rgb);
+      _hexController.text = _colorToHex(_currentColor, _opacity);
+      _opacityController.text = '${(_opacity * 100).round()}%';
+    });
+  }
+
   void _updateColorState({
     double? hue,
-    double? chroma,
     double? tone,
     double? saturation,
     double? value,
@@ -122,28 +148,25 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
         _opacity = opacity;
       }
 
-      if (hue != null) {
-        _hue = hue;
-      }
-
-      if (saturation != null && value != null) {
-        _saturation = saturation;
-        _value = value;
-
-        final newColor = HSVColor.fromAHSV(1.0, _hue, _saturation, _value).toColor();
-        final hct = Hct.fromInt(newColor.value);
+      if (hue != null || (saturation != null && value != null)) {
+        // HSV controls: colour square and Hue slider.
+        if (hue != null) _hue = hue;
+        if (saturation != null && value != null) {
+          _saturation = saturation;
+          _value = value;
+        }
+        final Hct hct = Hct.fromInt(
+          HSVColor.fromAHSV(1.0, _hue, _saturation, _value).toColor().value,
+        );
         _chroma = hct.chroma;
         _tone = hct.tone;
-      } else {
-        if (chroma != null) _chroma = chroma;
-        if (tone != null) _tone = tone;
-
-        final hct = Hct.from(_hue, _chroma, _tone);
-        final rgbColor = Color(hct.toInt());
-        
-        final hsv = HSVColor.fromColor(rgbColor);
-        _saturation = hsv.saturation;
-        _value = hsv.value;
+      } else if (tone != null) {
+        // HCT Tone slider: same perceptual hue/chroma, new lightness.
+        final Hct hct = Hct.from(_hctHue, _chroma, tone);
+        final double keepChroma = _chroma;
+        _applyRgb(Color(hct.toInt()));
+        _chroma = keepChroma; // don't lose saturation at very dark/light tones
+        _tone = tone;
       }
 
       _hexController.text = _colorToHex(_currentColor, _opacity);
@@ -160,18 +183,7 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
       final int? val = int.tryParse(cleanHex, radix: 16);
       if (val != null) {
         final color = Color(val);
-        final hct = Hct.fromInt(color.value);
-        final hsv = HSVColor.fromColor(color);
-        setState(() {
-          _hue = hct.hue;
-          _chroma = hct.chroma.clamp(0.0, 120.0);
-          _tone = hct.tone.clamp(0.0, 100.0);
-          _opacity = color.opacity;
-          _saturation = hsv.saturation;
-          _value = hsv.value;
-          _hexController.text = _colorToHex(_currentColor, _opacity);
-          _opacityController.text = '${(_opacity * 100).round()}%';
-        });
+        _setColor(color, opacity: color.opacity);
       }
     }
   }
@@ -197,7 +209,7 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
   Widget build(BuildContext context) {
     final curColor = _currentColor;
     final rgbColor = Color.fromARGB(255, curColor.red, curColor.green, curColor.blue);
-    final corePalette = CorePalette.of(Hct.from(_hue, _chroma, _tone).toInt());
+    final corePalette = CorePalette.of(Hct.from(_hctHue, _chroma, _tone).toInt());
     final tones = [10, 30, 50, 70, 90, 95];
 
     // Compute active hue color for the SV area background
@@ -326,9 +338,9 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
               _buildSliderTrack(
                 gradient: LinearGradient(
                   colors: [
-                    hctToColor(_hue, _chroma, 0.0, 1.0),
-                    hctToColor(_hue, _chroma, 50.0, 1.0),
-                    hctToColor(_hue, _chroma, 100.0, 1.0),
+                    hctToColor(_hctHue, _chroma, 0.0, 1.0),
+                    hctToColor(_hctHue, _chroma, 50.0, 1.0),
+                    hctToColor(_hctHue, _chroma, 100.0, 1.0),
                   ],
                 ),
                 child: Slider(
@@ -497,14 +509,7 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
                   final toneColor = Color(colorVal);
                   final isSelected = _tone.round() == t;
                   return GestureDetector(
-                    onTap: () {
-                      final hct = Hct.fromInt(colorVal);
-                      _updateColorState(
-                        hue: hct.hue,
-                        chroma: hct.chroma,
-                        tone: hct.tone,
-                      );
-                    },
+                    onTap: () => _setColor(Color(colorVal)),
                     child: Container(
                       width: 28,
                       height: 28,
@@ -560,14 +565,7 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
                                            rgbColor.green == color.green &&
                                            rgbColor.blue == color.blue;
                   return GestureDetector(
-                    onTap: () {
-                      final hct = Hct.fromInt(color.value);
-                      _updateColorState(
-                        hue: hct.hue,
-                        chroma: hct.chroma,
-                        tone: hct.tone,
-                      );
-                    },
+                    onTap: () => _setColor(color),
                     child: Container(
                       width: 26,
                       height: 26,

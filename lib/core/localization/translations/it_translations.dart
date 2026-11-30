@@ -1,6 +1,7 @@
 // IT Translations
 const Map<String, String> itTranslations = {
   'active': 'ATTIVO',
+  'projectLoadFailedMessage': 'Impossibile aprire questo progetto. Il file originale è stato conservato intatto; i nuovi disegni verranno salvati come nuovo progetto.',
   'add': 'Aggiungi',
   'addAsSticker': 'Aggiungi come Sticker',
   'addAudio': 'Aggiungi Audio',

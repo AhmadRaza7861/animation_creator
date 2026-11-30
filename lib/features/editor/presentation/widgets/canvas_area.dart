@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../../package_code/src/drawing_board.dart';
 import '../../../../../package_code/src/drawing_controller.dart';
@@ -81,6 +83,14 @@ class CanvasArea extends ConsumerWidget {
           children: [
             DrawingBoard(
               enablePalmRejection: true,
+              // Two-finger tap = Undo (same action as the toolbar Undo button).
+              onTwoFingerTap: () {
+                final d = controller.drawingController;
+                if (d.canUndo()) {
+                  d.undo();
+                  HapticFeedback.lightImpact();
+                }
+              },
               transformationController: transformationController,
               alignment: Alignment.center,
               controller: controller.drawingController,
@@ -201,7 +211,7 @@ class CanvasArea extends ConsumerWidget {
                   : (activeSticker == null && controller.selectMarqueeRect != null)
                       ? CustomPaint(
                           size: Size.infinite,
-                          painter: _SelectMarqueePainter(controller.selectMarqueeRect!),
+                          painter: _SelectMarqueePainter(controller.selectMarqueeNotifier),
                         )
                       : AnimatedBuilder(
                       animation: controller.drawingController,
@@ -499,12 +509,15 @@ class CanvasArea extends ConsumerWidget {
 typedef CanvasPatternPainter = PreviewPatternPainter;
 
 class _SelectMarqueePainter extends CustomPainter {
-  final Rect rect;
+  final ValueListenable<Rect?> rectListenable;
 
-  _SelectMarqueePainter(this.rect);
+  // Repaints itself when the rect changes, without rebuilding the editor.
+  _SelectMarqueePainter(this.rectListenable) : super(repaint: rectListenable);
 
   @override
   void paint(Canvas canvas, Size size) {
+    final Rect? rect = rectListenable.value;
+    if (rect == null) return;
     final fillPaint = Paint()
       ..color = const Color(0xFF3B82F6).withValues(alpha: 0.15)
       ..style = PaintingStyle.fill;
@@ -535,7 +548,7 @@ class _SelectMarqueePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SelectMarqueePainter oldDelegate) {
-    return oldDelegate.rect != rect;
+    return oldDelegate.rectListenable != rectListenable;
   }
 }
 

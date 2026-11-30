@@ -55,6 +55,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Offset? _brushPanelDragStart;
   Offset? _brushPanelPosition;
   Offset? _rulerBarPosition;
+  bool _loadFailureShown = false;
 
   @override
   void initState() {
@@ -215,6 +216,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         ),
                         onTap: () async {
                           Navigator.pop(sheetContext);
+                          // Settings reads the project from disk and the
+                          // editor reloads it afterwards: save first, or
+                          // strokes drawn since the last autosave are lost.
+                          await currentController.flushToDisk();
                           await AdManager
                               .showProjectSettingInterstitialIfEnabled();
                           if (!mounted) return;
@@ -227,7 +232,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                             ),
                           );
                           if (result == true) {
-                            currentController.loadProjectData();
+                            await currentController.loadProjectData();
+                            currentController.invalidateThumbnail();
                           }
                         },
                       ),
@@ -1128,6 +1134,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         progressNotifier: controller.loadingProgressNotifier,
         statusNotifier: controller.loadingStatusNotifier,
       );
+    }
+
+    if (controller.projectLoadFailed && !_loadFailureShown) {
+      _loadFailureShown = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(context.tr('projectLoadFailedMessage')),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      });
     }
 
     return PopScope(
@@ -2463,7 +2482,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                 onTap: () async {
                                   final ok = await controller
                                       .pasteLassoSelection();
-                                  if (ok) {
+                                  if (ok && context.mounted) {
                                     Fluttertoast.showToast(
                                       msg: context.tr('selectionPasted'),
                                       backgroundColor: const Color(0xFFFF9318),

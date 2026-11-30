@@ -37,18 +37,47 @@ class AnimationPreviewScreen extends StatefulWidget {
   State<AnimationPreviewScreen> createState() => _AnimationPreviewScreenState();
 }
 
-class _AnimationPreviewScreenState extends State<AnimationPreviewScreen> {
+class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
+    with WidgetsBindingObserver {
   late int _fps;
   late PageController _fpsPageController;
   Timer? _playbackTimer;
   int _currentFrameIndex = 0;
 
+  /// True once pre-warm finished and playback was started at least once.
+  bool _playbackReady = false;
+
+  /// True while the app is not visible. The playback timer (up to 30 ticks/s,
+  /// each able to start frame decodes/evictions) kept running in the
+  /// background and caused "Input dispatching timed out" ANRs.
+  bool _pausedForBackground = false;
+
   final Set<int> _loadingIndices = {};
   final Set<int> _activeLoadedIndices = {};
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_pausedForBackground) {
+        _pausedForBackground = false;
+        if (_playbackReady && mounted) {
+          _requestFramePreload(_currentFrameIndex);
+          _startPlayback();
+        }
+      }
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _pausedForBackground = true;
+      _playbackTimer?.cancel();
+      _playbackTimer = null;
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fps = widget.initialFps;
     _fpsPageController = PageController(
       initialPage: _fps - 1,
@@ -67,6 +96,7 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen> {
     }
     if (mounted) {
       setState(() {});
+      _playbackReady = true;
       _requestFramePreload(0);
       _startPlayback();
     }
@@ -74,6 +104,7 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _playbackTimer?.cancel();
     _playbackTimer = null;
     _fpsPageController.dispose();
@@ -298,8 +329,11 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen> {
               if (_currentFrameIndex == idx) {
                 setState(() {});
               }
-              // Continue feeding the preloading pipeline
-              _requestFramePreload(_currentFrameIndex);
+              // Continue feeding the preloading pipeline (not in background;
+              // resume restarts it).
+              if (!_pausedForBackground) {
+                _requestFramePreload(_currentFrameIndex);
+              }
             }
           })
           .catchError((_) {
@@ -310,7 +344,11 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen> {
 
   void _startPlayback() {
     _playbackTimer?.cancel();
+    _playbackTimer = null;
     if (widget.canvases.isEmpty) return;
+    // Don't restart in the background (e.g. FPS changed just before leaving);
+    // resume handles it.
+    if (_pausedForBackground) return;
 
     final int intervalMs = (1000 / _fps).round();
     _playbackTimer = Timer.periodic(Duration(milliseconds: intervalMs), (

@@ -13,6 +13,8 @@ import '../paint_contents/smooth_line.dart';
 import '../paint_contents/triangle.dart';
 import '../paint_contents/group.dart';
 import '../paint_contents/clipped.dart';
+import '../paint_contents/eraser.dart';
+import '../paint_contents/eraser_hole.dart';
 
 /// Calculates the bounding rectangle of any drawing element (shape, stroke, text, image, sticker).
 Rect getShapeBounds(PaintContent c) {
@@ -179,6 +181,17 @@ Rect _getRawShapeBounds(PaintContent c) {
       combined = combined == null ? b : combined.expandToInclude(b);
     }
     return combined ?? Rect.zero;
+  }
+
+  // Erasers: a perfectly straight horizontal/vertical swipe has a zero-width
+  // bounding box, which the generic fallback below treats as "no shape" and
+  // maps to Rect.zero. getShapeBounds then inflates by the stroke width.
+  if (c is Eraser || c is EraserHole) {
+    final Path path = c.getPath();
+    if (path.computeMetrics().isNotEmpty || !path.getBounds().isEmpty) {
+      return path.getBounds();
+    }
+    return Rect.zero;
   }
 
   // Fallback: use getPath()

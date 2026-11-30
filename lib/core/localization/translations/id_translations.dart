@@ -1,6 +1,7 @@
 // ID Translations
 const Map<String, String> idTranslations = {
   'active': 'AKTIF',
+  'projectLoadFailedMessage': 'Proyek ini tidak dapat dibuka. File asli Anda tetap utuh; gambar baru akan disimpan sebagai proyek baru.',
   'add': 'Tambah',
   'addAsSticker': 'Tambahkan sebagai Stiker',
   'addAudio': 'Tambah Audio',

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
@@ -51,8 +53,13 @@ class _SplashScreenState extends State<SplashScreen>
   bool _adLoaded = false;
   bool? _isOnboarded;
 
+  /// Max time to wait for the open-app ad (unchanged: protects ad revenue).
   static const int _splashWithAdDurationMs = 15000;
-  static const int _splashWithoutAdDurationMs = 10000;
+
+  /// Splash length when no ad will show. Was 10s on EVERY launch; the intro
+  /// (logo, letters, tagline) ends at 58% of the timeline, so 6s still plays
+  /// it fully (~3.5s) and the progress bar fills smoothly.
+  static const int _splashWithoutAdDurationMs = 6000;
 
   static const List<String> _letters = ['c', 'l', 'i', 'p', 'a', 'x'];
 
@@ -235,6 +242,16 @@ class _SplashScreenState extends State<SplashScreen>
             _mainController.forward(from: _mainController.value);
           }
         }
+        // Offline users can't receive an ad, but used to wait the full 15s
+        // (verified on a device: consent took 13s to fail offline, the ad
+        // then failed after the splash had already timed out).
+        unawaited(_hasInternet().then((bool online) {
+          if (!online && mounted && !_hasNavigated && !_adLoaded) {
+            debugPrint('[SplashAd] Offline: not waiting for the open app ad');
+            _isWaitingForAd = false;
+            _finishAtNoAdPace();
+          }
+        }));
       } else {
         _isWaitingForAd = false;
         const targetDuration =
@@ -268,6 +285,11 @@ class _SplashScreenState extends State<SplashScreen>
               _isWaitingForAd = false;
               if (_mainController.isCompleted) {
                 _navigateToHome();
+              } else {
+                // Previously users sat out the rest of the 15s ad timeline
+                // whenever the ad failed to load (common). Finish at the
+                // normal no-ad pace instead.
+                _finishAtNoAdPace();
               }
             },
             onAdDismissed: () {
@@ -296,6 +318,29 @@ class _SplashScreenState extends State<SplashScreen>
     if (_mainController.isCompleted) {
       _navigateToHome();
     }
+  }
+
+  /// Fast reachability check (DNS lookup, max 2s). False only when the device
+  /// clearly has no usable connection.
+  static Future<bool> _hasInternet() async {
+    try {
+      final List<InternetAddress> r = await InternetAddress.lookup('google.com')
+          .timeout(const Duration(seconds: 2));
+      return r.isNotEmpty && r.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Plays the rest of the splash timeline at the no-ad speed.
+  void _finishAtNoAdPace() {
+    if (!mounted || _hasNavigated || !_mainController.isAnimating) return;
+    final double remaining = 1.0 - _mainController.value;
+    final int ms = (remaining * _splashWithoutAdDurationMs).round().clamp(
+          300,
+          _splashWithoutAdDurationMs,
+        );
+    _mainController.animateTo(1.0, duration: Duration(milliseconds: ms));
   }
 
   Future<void> _navigateToHome() async {

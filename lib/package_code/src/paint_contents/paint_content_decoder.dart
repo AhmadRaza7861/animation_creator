@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'paint_content.dart';
 import 'simple_line.dart';
 import 'smooth_line.dart';
@@ -34,8 +36,19 @@ import 'shape_fill.dart';
 import 'preset_strokes.dart';
 import 'stroke_styles.dart';
 
+/// Decodes one saved item, or returns null if [type] is unknown OR the item is
+/// damaged / from a newer app version.
+///
+/// Callers already skip null items. Without the try/catch, ONE bad stroke
+/// threw out of the whole project load and the user saw an empty project.
 PaintContent? decodePaintContent(String type, Map<String, dynamic> data, [List<PaintContent>? history]) {
-  final content = _decodeRawPaintContent(type, data, history);
+  final PaintContent? content;
+  try {
+    content = _decodeRawPaintContent(type, data, history);
+  } catch (e, st) {
+    debugPrint('[decodePaintContent] Skipping unreadable $type: $e\n$st');
+    return null;
+  }
   if (content != null) {
     final dynamic idVal = data['id'];
     if (idVal is String && idVal.isNotEmpty) {

@@ -135,6 +135,11 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
 
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            // Flutter keeps a SnackBar with an action on screen FOREVER by
+            // default (persist = action != null). On a device it followed the
+            // user back into the editor and covered the frame timeline.
+            persist: false,
+            duration: const Duration(seconds: 4),
             backgroundColor: const Color(0xFF2A2533),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),

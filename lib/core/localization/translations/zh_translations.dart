@@ -1,6 +1,7 @@
 // ZH Translations
 const Map<String, String> zhTranslations = {
   'active': '当前帧',
+  'projectLoadFailedMessage': '无法打开此项目。原始文件已保持不变，新的绘画将另存为新项目。',
   'add': '添加',
   'addAsSticker': '添加为贴纸',
   'addAudio': '添加音频文件',

@@ -124,6 +124,11 @@ class EditorController extends ChangeNotifier {
   bool _isSaving = false;
   bool _hasPendingSave = false;
   bool _isDirty = false;
+
+  /// Bumped on every edit. A save records the value it started with; if it
+  /// changed by the time the save finishes, edits made DURING the save are
+  /// still unsaved, so the project stays dirty instead of being marked clean.
+  int _dirtyGeneration = 0;
   bool _needsThumbnailUpdate = false;
   bool _hasThumbnailOnDisk = false;
 
@@ -133,6 +138,7 @@ class EditorController extends ChangeNotifier {
 
   void markDirty() {
     _isDirty = true;
+    _dirtyGeneration++;
     _needsThumbnailUpdate = true;
     _scheduleAutoSave();
   }
@@ -177,6 +183,16 @@ class EditorController extends ChangeNotifier {
   Offset? _selectStartPoint;
   Rect? _selectMarqueeRect;
   Rect? get selectMarqueeRect => _selectMarqueeRect;
+
+  /// Live marquee rectangle for the painter. Updating this (instead of
+  /// notifyListeners) on every pointer move repaints only the marquee, not the
+  /// whole editor screen.
+  final ValueNotifier<Rect?> selectMarqueeNotifier = ValueNotifier<Rect?>(null);
+
+  void _setMarquee(Rect? rect) {
+    _selectMarqueeRect = rect;
+    selectMarqueeNotifier.value = rect;
+  }
   String? _selectionSourceTargetId;
   LayerData? _selectionSourceLayer;
 
@@ -698,6 +714,19 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Returns to the Brush tool exactly like tapping "Brush" in the toolbar.
+  ///
+  /// After a text sticker was committed or deleted, only the highlight used
+  /// to switch to Brush: the previous drawing tool (e.g. Shapes → Line) stayed
+  /// active, so users saw "Brush" selected but drew straight lines.
+  /// (Reproduced on a Samsung A10.)
+  void _switchToBrushTool() {
+    _activeCategory = 'Brush';
+    drawingController.activeBrushPresetId = null;
+    drawingController.setPaintContent(FreehandLine());
+    drawingController.setStyle(strokeWidth: _globalStrokeWidth);
+  }
+
   set activeCategory(String value) {
     if (_activeCategory != value && _activeSticker != null) {
       stampActiveSticker();
@@ -897,7 +926,45 @@ class EditorController extends ChangeNotifier {
     return _loadProjectFuture!;
   }
 
+  bool _projectLoadFailed = false;
+
+  /// True when the project could not be read. The original files are left
+  /// untouched; new work is saved as a separate project.
+  bool get projectLoadFailed => _projectLoadFailed;
+
   Future<void> _performLoadProjectData() async {
+    try {
+      await _performLoadProjectDataUnguarded();
+    } catch (e, st) {
+      debugPrint('[EditorController] Project load failed: $e\n$st');
+      if (!_isDisposed) _handleProjectLoadFailure();
+    } finally {
+      // Never leave the user on an endless loading screen.
+      if (!_isDisposed && _isLoadingProject) {
+        _isLoadingProject = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Called when the saved project could not be read (missing / corrupt).
+  ///
+  /// Previously the editor showed an empty canvas under the SAME project id,
+  /// and the first autosave overwrote the user's real (maybe recoverable)
+  /// files with that empty project. Now we detach from the id so nothing is
+  /// ever written over the original, and new work becomes a new project.
+  void _handleProjectLoadFailure() {
+    debugPrint('[EditorController] Could not load project $_projectId; '
+        'leaving its files untouched and saving new work as a new project.');
+    _projectLoadFailed = true;
+    _projectId = null;
+    if (_canvases.isEmpty) {
+      _addNewCanvas(initial: true);
+    }
+    _isDirty = false;
+  }
+
+  Future<void> _performLoadProjectDataUnguarded() async {
     if (_isDisposed || projectId == null) return;
     _isLoadingProject = true;
     notifyListeners();
@@ -1181,7 +1248,7 @@ class EditorController extends ChangeNotifier {
       _loadingStatusNotifier.value = 'Ready!';
       await Future<void>.delayed(const Duration(milliseconds: 80));
     } else {
-      _addNewCanvas(initial: true);
+      _handleProjectLoadFailure();
     }
 
     _isLoadingProject = false;
@@ -1230,6 +1297,20 @@ class EditorController extends ChangeNotifier {
   Completer<void>? _saveCompleter;
   bool _hasPendingStampSave = false;
 
+  /// Writes EVERYTHING to disk now (stamps stickers, regenerates the
+  /// thumbnail). Call before another screen reads/writes this project from
+  /// disk (e.g. Project settings), otherwise edits made since the last 3s
+  /// autosave are lost when the editor reloads afterwards.
+  /// Marks the project thumbnail as out of date so the next immediate save
+  /// (e.g. leaving the editor) re-renders it. Used after Project settings
+  /// changes the background: the reload leaves nothing "dirty", so the list
+  /// kept showing the old (white) thumbnail.
+  void invalidateThumbnail() {
+    _needsThumbnailUpdate = true;
+  }
+
+  Future<bool> flushToDisk() => saveProject(immediate: true, stampStickers: true, force: true);
+
   Future<bool> saveProject({
     bool immediate = false,
     bool stampStickers = false,
@@ -1250,6 +1331,11 @@ class EditorController extends ChangeNotifier {
     final bool willStamp =
         (stampStickers && _activeSticker != null) ||
         (_hasPendingStampSave && _activeSticker != null);
+    // A project that failed to load is detached (no id). Don't create an
+    // empty "Untitled" copy on close unless the user actually drew something.
+    if (_projectLoadFailed && !_isDirty && !willStamp) {
+      return true;
+    }
     if (!force &&
         !_isDirty &&
         !(immediate && _needsThumbnailUpdate) &&
@@ -1288,7 +1374,10 @@ class EditorController extends ChangeNotifier {
           generateThumbnail:
               isManualOrImmediate || _projectId == null || !_hasThumbnailOnDisk,
         );
-      } while (_hasPendingSave);
+        // Repeat only if edits/stamping happened while saving. Bursts of
+        // lifecycle saves (inactive → hidden → paused) otherwise each forced
+        // another full save + thumbnail render while the app was backgrounding.
+      } while (_hasPendingSave && (_isDirty || _hasPendingStampSave));
       return true;
     } catch (e) {
       debugPrint('Error in saveProject: $e');
@@ -1311,6 +1400,7 @@ class EditorController extends ChangeNotifier {
       stampActiveSticker();
     }
     if (_canvases.isEmpty) return;
+    final int generationAtStart = _dirtyGeneration;
 
     final Map<String, dynamic> state = {
       'globalBackground': {
@@ -1348,19 +1438,31 @@ class EditorController extends ChangeNotifier {
       'canvases': [],
     };
 
-    final List<Map<String, dynamic>> canvasesData = await Future.wait(
-      _canvases.map((controller) async {
-        final size = controller.drawConfig.value.size ?? Size.zero;
-        return {
-          'size': {'width': size.width, 'height': size.height},
-          'backgroundColor': controller.backgroundColor.value,
-          'strokeWidth': controller.drawConfig.value.strokeWidth,
-          'strokeColor': controller.drawConfig.value.color.value,
-          'layers': await controller.getLayersConfig(),
-          'activeLayerId': controller.activeLayer.value?.id,
-        };
-      }),
-    );
+    // Serialise frame by frame, yielding to the event loop every ~8 ms.
+    // Since Flutter 3.29 Dart shares Android's main thread, so serialising a
+    // big project in one go blocked input and lifecycle binder calls
+    // (activityTopResumedStateLost) long enough to cause ANRs on save-on-pause.
+    // Snapshot the list so frames added/removed during a yield can't break the
+    // loop; such edits bump _dirtyGeneration and trigger a follow-up save.
+    final List<DrawingController> canvasesSnapshot =
+        List<DrawingController>.of(_canvases);
+    final List<Map<String, dynamic>> canvasesData = <Map<String, dynamic>>[];
+    final Stopwatch sliceTimer = Stopwatch()..start();
+    for (final controller in canvasesSnapshot) {
+      final size = controller.drawConfig.value.size ?? Size.zero;
+      canvasesData.add({
+        'size': {'width': size.width, 'height': size.height},
+        'backgroundColor': controller.backgroundColor.value,
+        'strokeWidth': controller.drawConfig.value.strokeWidth,
+        'strokeColor': controller.drawConfig.value.color.value,
+        'layers': await controller.getLayersConfig(),
+        'activeLayerId': controller.activeLayer.value?.id,
+      });
+      if (sliceTimer.elapsedMilliseconds >= 8) {
+        await Future<void>.delayed(Duration.zero);
+        sliceTimer.reset();
+      }
+    }
     state['canvases'] = canvasesData;
 
     List<int>? thumbBytes;
@@ -1387,7 +1489,11 @@ class EditorController extends ChangeNotifier {
     );
     _projectId ??= savedId;
 
-    _isDirty = false;
+    // Clean only if nothing changed while this save was running.
+    _isDirty = _dirtyGeneration != generationAtStart;
+    if (_isDirty && _autoSaveTimer == null) {
+      _scheduleAutoSave();
+    }
     if (thumbBytes != null && thumbBytes.isNotEmpty) {
       _hasThumbnailOnDisk = true;
     }
@@ -2492,6 +2598,7 @@ class EditorController extends ChangeNotifier {
       selectCanvas(targetStartIndex.clamp(0, _canvases.length - 1));
     }
     _isDirty = true;
+    _dirtyGeneration++;
     notifyListeners();
   }
 
@@ -3401,7 +3508,7 @@ class EditorController extends ChangeNotifier {
       _clearActiveStickerHistory();
       drawingController.addContent(textContent);
       _isTextToolSelected = false;
-      _activeCategory = 'Brush';
+      _switchToBrushTool();
     } else if (_activeSticker is ActiveShapeSticker) {
       final sticker = _activeSticker as ActiveShapeSticker;
       final shapeContent = ShapeStickerContent.data(
@@ -3733,7 +3840,7 @@ class EditorController extends ChangeNotifier {
     if (_activeSticker != null) {
       if (_activeSticker is ActiveTextSticker) {
         _isTextToolSelected = false;
-        _activeCategory = 'Brush';
+        _switchToBrushTool();
       }
       _activeSticker = null;
       _clearActiveStickerHistory();
@@ -3751,7 +3858,7 @@ class EditorController extends ChangeNotifier {
       stampActiveSticker();
     }
     _selectStartPoint = canvasPoint;
-    _selectMarqueeRect = null;
+    _setMarquee(null);
     notifyListeners();
   }
 
@@ -3759,8 +3866,10 @@ class EditorController extends ChangeNotifier {
     if (_selectStartPoint == null) return;
     final double dist = (canvasPoint - _selectStartPoint!).distance;
     if (dist >= 35.0) {
-      _selectMarqueeRect = Rect.fromPoints(_selectStartPoint!, canvasPoint);
-      notifyListeners();
+      final bool appeared = _selectMarqueeRect == null;
+      _setMarquee(Rect.fromPoints(_selectStartPoint!, canvasPoint));
+      // Rebuild once when the marquee appears; later moves only repaint it.
+      if (appeared) notifyListeners();
     }
   }
 
@@ -3769,7 +3878,7 @@ class EditorController extends ChangeNotifier {
     final Offset start = _selectStartPoint!;
     final Rect? marquee = _selectMarqueeRect;
     _selectStartPoint = null;
-    _selectMarqueeRect = null;
+    _setMarquee(null);
 
     // 1. Prioritize single-element tap at touch-down point
     final bool tappedAtStart = selectElementAt(start, context);
@@ -4373,9 +4482,14 @@ class EditorController extends ChangeNotifier {
         }
 
         final List<PaintContent> historyCopy = [];
-        final historySlice = controller.getHistory
-            .take(controller.currentIndex)
-            .toList();
+        // EFFECTIVE history: excludes strokes removed by the Select tool
+        // (delete / move leave the original in history, hidden by a
+        // DeleteContent). Copying the raw history made those deleted or
+        // moved strokes reappear inside the lasso selection (user report:
+        // "lasso reverts to drawings I've already erased").
+        final historySlice =
+            controller.activeLayer.value?.getEffectiveHistory() ??
+                controller.getHistory.take(controller.currentIndex).toList();
 
         // 1. Identify the latest active raster state in history
         int latestRasterIndex = -1;
@@ -4392,6 +4506,15 @@ class EditorController extends ChangeNotifier {
         for (int j = startIndex; j < historySlice.length; j++) {
           final item = historySlice[j];
           bool overlaps = true;
+          // Smudge/Blur store a snapshot image of the WHOLE layer, but their
+          // getPath() is only the small brush stroke. Testing that path
+          // excluded the snapshot, so on any frame that had been smudged or
+          // blurred the lasso copied nothing and silently did nothing.
+          // (Reproduced on a Samsung A10.)
+          if (item is SmudgeContent || item is BlurContent) {
+            historyCopy.add(item.copy());
+            continue;
+          }
           try {
             final Path p = item.getPath();
             final Rect b = p.getBounds();
@@ -4503,6 +4626,7 @@ class EditorController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    selectMarqueeNotifier.dispose();
     _autoSaveTimer?.cancel();
     _autoSaveTimer = null;
     _thumbnailNotifyDebounce?.cancel();
