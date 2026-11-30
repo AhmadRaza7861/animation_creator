@@ -472,7 +472,9 @@ class PencilLine extends PresetStroke {
     final Color baseCol = paint.color;
     final int curSeed = seed;
     final double grainR = (0.35 + w * speck * 0.3).clamp(0.4, 1.1);
-    final double halfSpread = w * spread * 0.5;
+    // Grain sits mostly inside the core (verified on a Samsung A10: at 30px+
+    // grain spread to the full width scattered specks outside the line).
+    final double halfSpread = w * spread * 0.36;
     final double coverage = (density / 24.0).clamp(0.25, 0.8);
     final int grainsPerSample =
         (coverage * (2 * halfSpread * step) / (pi * grainR * grainR))
@@ -486,7 +488,7 @@ class PencilLine extends PresetStroke {
     if (drawCore && coreAlpha > 0) {
       final Paint corePaint = paint.copyWith(
         style: PaintingStyle.stroke,
-        strokeWidth: w * 0.55,
+        strokeWidth: w * 0.7,
         strokeCap: StrokeCap.round,
         strokeJoin: StrokeJoin.round,
         color: baseCol.withValues(alpha: coreAlpha),
@@ -495,7 +497,7 @@ class PencilLine extends PresetStroke {
         if (includeTail) {
           canvas.drawCircle(
             points.first,
-            w * 0.275,
+            w * 0.35,
             paint.copyWith(
               style: PaintingStyle.fill,
               color: corePaint.color,

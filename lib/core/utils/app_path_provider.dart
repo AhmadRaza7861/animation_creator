@@ -167,4 +167,45 @@ class AppPathProvider {
 
     return getSafeTempDirectory();
   }
+
+  /// Temp work folders created by export / video import. They are deleted in
+  /// `finally` blocks, but if the app is killed mid-export (users often leave
+  /// while waiting) they stay forever — often hundreds of MB each.
+  static const List<String> _tempWorkDirPrefixes = <String>[
+    'export_frames_',
+    'video_frames_',
+  ];
+
+  /// Deletes leftover export/import work folders older than [olderThan].
+  /// Only folders with the exact prefixes above are touched; the age check
+  /// guarantees an operation that is still running is never affected.
+  static Future<int> cleanStaleTempWorkDirs({
+    Duration olderThan = const Duration(hours: 6),
+  }) async {
+    int removed = 0;
+    try {
+      final Directory temp = await getSafeTempDirectory();
+      final DateTime cutoff = DateTime.now().subtract(olderThan);
+      await for (final FileSystemEntity e in temp.list(followLinks: false)) {
+        if (e is! Directory) continue;
+        final String name = e.uri.pathSegments.where((String p) => p.isNotEmpty).last;
+        if (!_tempWorkDirPrefixes.any(name.startsWith)) continue;
+        try {
+          final FileStat stat = await e.stat();
+          if (stat.modified.isBefore(cutoff)) {
+            await e.delete(recursive: true);
+            removed++;
+          }
+        } catch (err) {
+          debugPrint('AppPathProvider: could not remove ${e.path}: $err');
+        }
+      }
+    } catch (err) {
+      debugPrint('AppPathProvider cleanStaleTempWorkDirs failed: $err');
+    }
+    if (removed > 0) {
+      debugPrint('AppPathProvider: removed $removed stale temp work folder(s)');
+    }
+    return removed;
+  }
 }

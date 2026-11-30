@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -11,6 +12,98 @@ import 'project_thumbnail_helper.dart';
 class ProjectRepository {
   static const String _projectsDirName = 'drawing_projects';
   final Uuid _uuid = const Uuid();
+
+  /// Per-project operation queue, shared by ALL repository instances.
+  ///
+  /// The editor (autosave, lifecycle saves, its save-on-close), the projects
+  /// screen (rename / duplicate) and project settings all write the same
+  /// files. Without serialization two writers interleave on `data.json.tmp`
+  /// (corrupting it) or a reader sees a half-written file.
+  static final Map<String, Future<void>> _projectLocks = <String, Future<void>>{};
+
+  static Future<T> _withProjectLock<T>(String id, Future<T> Function() body) async {
+    final Future<void> previous = _projectLocks[id] ?? Future<void>.value();
+    final Completer<void> done = Completer<void>();
+    final Future<void> mine = done.future;
+    _projectLocks[id] = mine;
+    try {
+      await previous;
+      return await body();
+    } finally {
+      done.complete();
+      if (identical(_projectLocks[id], mine)) {
+        _projectLocks.remove(id);
+      }
+    }
+  }
+
+  /// Files to try when reading `<name>`, newest first:
+  ///  - `<name>`      the committed file
+  ///  - `<name>.tmp`  a fully written new version whose final rename was
+  ///                  interrupted (only used if it parses)
+  ///  - `<name>.bak`  the previous committed version
+  static List<File> _candidates(String dirPath, String name) => <File>[
+        File('$dirPath/$name'),
+        File('$dirPath/$name.tmp'),
+        File('$dirPath/$name.bak'),
+      ];
+
+  /// Returns the first candidate that exists and parses as a JSON object
+  /// (and satisfies [isValid]), or null. A half-written file is never valid
+  /// JSON, so parsing alone proves a copy is complete. Runs synchronously:
+  /// call inside an isolate for large files.
+  static Map<String, dynamic>? _readFirstValidJsonSync(
+    String dirPath,
+    String name, {
+    bool Function(Map<String, dynamic>)? isValid,
+  }) {
+    for (final File f in _candidates(dirPath, name)) {
+      if (!f.existsSync()) continue;
+      try {
+        final dynamic decoded = jsonDecode(f.readAsStringSync());
+        if (decoded is Map<String, dynamic> && (isValid == null || isValid(decoded))) {
+          if (!f.path.endsWith('/$name')) {
+            debugPrint('[ProjectRepository] Recovered $name from ${f.path}');
+          }
+          return decoded;
+        }
+      } catch (e) {
+        debugPrint('[ProjectRepository] Unreadable ${f.path}: $e');
+      }
+    }
+    return null;
+  }
+
+  /// Crash-safe replace of `<dirPath>/<name>`:
+  /// write `.tmp` (flushed) → move current file to `.bak` → rename `.tmp` into
+  /// place. At every instant at least one complete copy exists on disk, and
+  /// [_readFirstValidJsonSync] finds it. Never deletes the old file first.
+  ///
+  /// jsonEncode + UTF-8 encoding of a large project (many frames/strokes,
+  /// base64 raster layers) takes seconds on low-end phones. Doing it on the UI
+  /// isolate caused "Input dispatching timed out" ANRs, so the encode and the
+  /// write run in a background isolate. Only if [json] can't be sent to an
+  /// isolate do we fall back to encoding here.
+  static Future<void> _atomicWriteJson(String dirPath, String name, Object json) async {
+    try {
+      await Isolate.run<void>(() => _atomicWriteJsonSync(dirPath, name, json));
+    } on ArgumentError catch (e) {
+      // Unsendable object in the state graph — encode on this isolate instead.
+      debugPrint('[ProjectRepository] Isolate write unavailable for $name: $e');
+      _atomicWriteJsonSync(dirPath, name, json);
+    }
+  }
+
+  static void _atomicWriteJsonSync(String dirPath, String name, Object json) {
+    final File target = File('$dirPath/$name');
+    final File tmp = File('$dirPath/$name.tmp');
+    final File bak = File('$dirPath/$name.bak');
+    tmp.writeAsBytesSync(utf8.encode(jsonEncode(json)), flush: true);
+    if (target.existsSync()) {
+      target.renameSync(bak.path); // atomic; replaces any older .bak
+    }
+    tmp.renameSync(target.path);
+  }
 
   Future<Directory> _getProjectsDirectory() async {
     final root = await AppPathProvider.getSafeDocumentsDirectory();
@@ -45,12 +138,16 @@ class ProjectRepository {
         final entities = d.listSync();
         for (final entity in entities) {
           if (entity is Directory) {
-            final metaFile = File('${entity.path}/meta.json');
-            if (metaFile.existsSync()) {
+            // Falls back to meta.json.tmp / .bak so an interrupted save
+            // never makes a project vanish from the list.
+            final Map<String, dynamic>? metaJson =
+                _readFirstValidJsonSync(entity.path, 'meta.json');
+            if (metaJson != null) {
               try {
-                final jsonStr = metaFile.readAsStringSync();
-                projects.add(ProjectMeta.fromJson(jsonDecode(jsonStr)));
-              } catch (_) {}
+                projects.add(ProjectMeta.fromJson(metaJson));
+              } catch (e) {
+                debugPrint('[ProjectRepository] Bad meta in ${entity.path}: $e');
+              }
             }
           }
         }
@@ -63,45 +160,55 @@ class ProjectRepository {
     }
   }
 
-  Future<ProjectData?> loadProject(String projectId) async {
+  /// Loads a project. Waits for any in-flight save of the same project, then
+  /// reads the newest valid copy (data.json → .tmp → .bak). Returns null only
+  /// if no readable copy exists.
+  Future<ProjectData?> loadProject(String projectId) =>
+      _withProjectLock(projectId, () => _loadUnlocked(projectId));
+
+  Future<ProjectData?> _loadUnlocked(String projectId) async {
     try {
       final dir = await _getProjectDirectory(projectId);
       final dirPath = dir.path;
       return await Isolate.run<ProjectData?>(() {
-        File metaFile = File('$dirPath/meta.json');
-        File dataFile = File('$dirPath/data.json');
-
-        // Fallback to .tmp files if app was killed mid-write
-        if (!metaFile.existsSync()) {
-          final metaTmp = File('$dirPath/meta.json.tmp');
-          if (metaTmp.existsSync()) {
-            metaFile = metaTmp;
-          }
-        }
-
-        if (!dataFile.existsSync()) {
-          final dataTmp = File('$dirPath/data.json.tmp');
-          if (dataTmp.existsSync()) {
-            dataFile = dataTmp;
-          }
-        }
-
-        if (!metaFile.existsSync() || !dataFile.existsSync()) {
+        final Map<String, dynamic>? metaJson =
+            _readFirstValidJsonSync(dirPath, 'meta.json');
+        final Map<String, dynamic>? state =
+            _readFirstValidJsonSync(dirPath, 'data.json');
+        if (metaJson == null || state == null) {
           return null;
         }
-
-        final metaStr = metaFile.readAsStringSync();
-        final meta = ProjectMeta.fromJson(jsonDecode(metaStr));
-
-        final dataStr = dataFile.readAsStringSync();
-        final state = jsonDecode(dataStr) as Map<String, dynamic>;
-
-        return ProjectData(meta: meta, state: state);
+        return ProjectData(meta: ProjectMeta.fromJson(metaJson), state: state);
       });
     } catch (e) {
       debugPrint('Error loading project $projectId: $e');
       return null;
     }
+  }
+
+  /// Read → modify → write as ONE locked step, so a concurrent editor save
+  /// can't land in between and be overwritten (rename, project settings).
+  /// Returns false if the project could not be loaded.
+  Future<bool> updateProject(
+    String projectId, {
+    String? title,
+    Map<String, dynamic> Function(Map<String, dynamic> state)? transformState,
+  }) {
+    return _withProjectLock(projectId, () async {
+      final ProjectData? data = await _loadUnlocked(projectId);
+      if (data == null) return false;
+      final Map<String, dynamic> newState = transformState == null
+          ? data.state
+          : transformState(Map<String, dynamic>.from(data.state));
+      await _saveUnlocked(
+        projectId: projectId,
+        title: title,
+        state: newState,
+        thumbnailBytes: null,
+        preserveLastModified: false,
+      );
+      return true;
+    });
   }
 
   Future<String> saveProject({
@@ -110,25 +217,47 @@ class ProjectRepository {
     required Map<String, dynamic> state,
     List<int>? thumbnailBytes,
     bool preserveLastModified = false,
+  }) {
+    final String id = projectId ?? _uuid.v4();
+    return _withProjectLock(
+      id,
+      () => _saveUnlocked(
+        projectId: id,
+        title: title,
+        state: state,
+        thumbnailBytes: thumbnailBytes,
+        preserveLastModified: preserveLastModified,
+      ),
+    );
+  }
+
+  Future<String> _saveUnlocked({
+    required String projectId,
+    String? title,
+    required Map<String, dynamic> state,
+    List<int>? thumbnailBytes,
+    bool preserveLastModified = false,
   }) async {
     try {
-      final id = projectId ?? _uuid.v4();
+      final id = projectId;
       final dir = await _getProjectDirectory(id);
       final dirPath = dir.path;
 
       String? thumbnailPath;
       if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
         final thumbFile = File('$dirPath/thumb.png');
-        await thumbFile.writeAsBytes(thumbnailBytes, flush: true);
+        final thumbTmp = File('$dirPath/thumb.png.tmp');
+        await thumbTmp.writeAsBytes(thumbnailBytes, flush: true);
+        await thumbTmp.rename(thumbFile.path);
         thumbnailPath = thumbFile.path;
       }
 
       ProjectMeta meta;
-      final metaFile = File('$dirPath/meta.json');
-      if (await metaFile.exists()) {
+      final Map<String, dynamic>? oldMetaJson =
+          _readFirstValidJsonSync(dirPath, 'meta.json');
+      if (oldMetaJson != null) {
         try {
-          final metaStr = await metaFile.readAsString();
-          final oldMeta = ProjectMeta.fromJson(jsonDecode(metaStr));
+          final oldMeta = ProjectMeta.fromJson(oldMetaJson);
           meta = ProjectMeta(
             id: id,
             title: title ?? oldMeta.title,
@@ -234,26 +363,9 @@ class ProjectRepository {
         }
       }
 
-      // 1. Write data.json atomically with flush using async I/O
-      final dataTmp = File('$dirPath/data.json.tmp');
-      await dataTmp.writeAsString(jsonEncode(persistentState), flush: true);
-      final dataFile = File('$dirPath/data.json');
-      if (await dataFile.exists()) {
-        try {
-          await dataFile.delete();
-        } catch (_) {}
-      }
-      await dataTmp.rename(dataFile.path);
-
-      // 2. Write meta.json atomically with flush using async I/O
-      final metaTmp = File('$dirPath/meta.json.tmp');
-      await metaTmp.writeAsString(jsonEncode(meta.toJson()), flush: true);
-      if (await metaFile.exists()) {
-        try {
-          await metaFile.delete();
-        } catch (_) {}
-      }
-      await metaTmp.rename(metaFile.path);
+      // 1. data.json, then 2. meta.json — each crash-safe (see _atomicWriteJson).
+      await _atomicWriteJson(dirPath, 'data.json', persistentState);
+      await _atomicWriteJson(dirPath, 'meta.json', meta.toJson());
 
       if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
         try {
@@ -271,26 +383,18 @@ class ProjectRepository {
 
   /// Backfills `thumb.png` for an existing saved project whose thumbnail is
   /// missing on disk while keeping its original `lastModified` timestamp.
-  Future<ProjectMeta?> ensureThumbnailFromSavedState(String projectId) async {
+  Future<ProjectMeta?> ensureThumbnailFromSavedState(String projectId) =>
+      _withProjectLock(projectId, () => _ensureThumbnailUnlocked(projectId));
+
+  Future<ProjectMeta?> _ensureThumbnailUnlocked(String projectId) async {
     try {
       final dir = await _getProjectDirectory(projectId);
       final dirPath = dir.path;
 
-      File metaFile = File('$dirPath/meta.json');
-      File dataFile = File('$dirPath/data.json');
-      if (!metaFile.existsSync()) {
-        final metaTmp = File('$dirPath/meta.json.tmp');
-        if (metaTmp.existsSync()) metaFile = metaTmp;
-      }
-      if (!dataFile.existsSync()) {
-        final dataTmp = File('$dirPath/data.json.tmp');
-        if (dataTmp.existsSync()) dataFile = dataTmp;
-      }
-      if (!metaFile.existsSync() || !dataFile.existsSync()) return null;
-
-      final ProjectMeta oldMeta = ProjectMeta.fromJson(
-        jsonDecode(await metaFile.readAsString()),
-      );
+      final Map<String, dynamic>? oldMetaJson =
+          _readFirstValidJsonSync(dirPath, 'meta.json');
+      if (oldMetaJson == null) return null;
+      final ProjectMeta oldMeta = ProjectMeta.fromJson(oldMetaJson);
       if (oldMeta.thumbnailPath != null &&
           oldMeta.thumbnailPath!.isNotEmpty &&
           File(oldMeta.thumbnailPath!).existsSync()) {
@@ -301,8 +405,10 @@ class ProjectRepository {
       final File thumbFile = File('$dirPath/thumb.png');
       Uint8List? thumbBytes;
       if (!thumbFile.existsSync()) {
-        final Map<String, dynamic> state =
-            jsonDecode(await dataFile.readAsString()) as Map<String, dynamic>;
+        final Map<String, dynamic>? state = await Isolate.run(
+          () => _readFirstValidJsonSync(dirPath, 'data.json'),
+        );
+        if (state == null) return null;
         if (!ProjectThumbnailHelper.stateHasVisualContent(state)) {
           return null;
         }
@@ -323,15 +429,7 @@ class ProjectRepository {
         frameCount: oldMeta.frameCount,
       );
 
-      final File realMetaFile = File('$dirPath/meta.json');
-      final File metaTmp = File('$dirPath/meta.json.tmp');
-      await metaTmp.writeAsString(jsonEncode(updatedMeta.toJson()), flush: true);
-      if (await realMetaFile.exists()) {
-        try {
-          await realMetaFile.delete();
-        } catch (_) {}
-      }
-      await metaTmp.rename(realMetaFile.path);
+      await _atomicWriteJson(dirPath, 'meta.json', updatedMeta.toJson());
 
       try {
         await FileImage(thumbFile).evict();
@@ -344,7 +442,10 @@ class ProjectRepository {
     }
   }
 
-  Future<void> deleteProject(String projectId) async {
+  Future<void> deleteProject(String projectId) =>
+      _withProjectLock(projectId, () => _deleteUnlocked(projectId));
+
+  Future<void> _deleteUnlocked(String projectId) async {
     try {
       final dir = await _getProjectDirectory(projectId);
       if (await dir.exists()) {

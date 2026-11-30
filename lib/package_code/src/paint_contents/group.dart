@@ -3,6 +3,8 @@ import 'paint_content_decoder.dart';
 import 'package:flutter/painting.dart';
 import '../paint_extension/ex_offset.dart';
 import '../paint_extension/ex_paint.dart';
+import 'eraser.dart';
+import 'eraser_hole.dart';
 import 'paint_content.dart';
 
 class GroupContent extends PaintContent {
@@ -47,7 +49,16 @@ class GroupContent extends PaintContent {
 
   @override
   void draw(Canvas canvas, Size size, bool deeper) {
-    canvas.save();
+    // A selection can carry the erasers that cut its strokes. Draw it in an
+    // isolated layer so those erasers only cut the group itself, never the
+    // drawings underneath wherever the group is moved to.
+    final bool hasEraser =
+        children.any((PaintContent c) => c is Eraser || c is EraserHole);
+    if (hasEraser) {
+      canvas.saveLayer(null, Paint());
+    } else {
+      canvas.save();
+    }
     canvas.translate(boundsOffset.dx, boundsOffset.dy);
     for (PaintContent child in children) {
       child.draw(canvas, size, deeper);

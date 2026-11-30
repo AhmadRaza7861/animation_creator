@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/painting.dart';
 import '../paint_extension/ex_offset.dart';
@@ -94,22 +95,27 @@ class ImageContent extends PaintContent {
       try {
         if (imageUrl!.startsWith('assets/')) {
           final ByteData data = await rootBundle.load(imageUrl!);
-          final Uint8List bytes = data.buffer.asUint8List();
-          final Completer<ui.Image> completer = Completer<ui.Image>();
-          ui.decodeImageFromList(bytes, (img) => completer.complete(img));
-          image = await completer.future;
+          image = await _decode(data.buffer.asUint8List());
         } else {
           final File file = File(imageUrl!);
           if (await file.exists()) {
-            final Uint8List bytes = await file.readAsBytes();
-            final Completer<ui.Image> completer = Completer<ui.Image>();
-            ui.decodeImageFromList(bytes, (img) => completer.complete(img));
-            image = await completer.future;
+            image = await _decode(await file.readAsBytes());
           }
         }
       } catch (e) {
-        // Ignored
+        debugPrint('[ImageContent] Could not load $imageUrl for export: $e');
       }
+    }
+  }
+
+  /// `decodeImageFromList` never calls its callback for damaged bytes, so
+  /// awaiting it hung export forever. instantiateImageCodec throws instead.
+  static Future<ui.Image> _decode(Uint8List bytes) async {
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
     }
   }
 }

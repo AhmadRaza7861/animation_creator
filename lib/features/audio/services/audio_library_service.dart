@@ -37,7 +37,8 @@ class AudioLibraryService {
       id: 'sfx_pop',
       title: 'Bubble Pop',
       category: 'Cartoon',
-      icon: '🫧',
+      // 🫧 (Emoji 14) shows as a broken box on Android 11 and older.
+      icon: '🎈',
       durationMs: 400,
       description: 'Crisp bubble burst pop',
     ),

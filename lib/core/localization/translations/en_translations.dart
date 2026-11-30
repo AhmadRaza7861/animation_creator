@@ -1,6 +1,7 @@
 // EN Translations
 const Map<String, String> enTranslations = {
   'active': 'ACTIVE',
+  'projectLoadFailedMessage': 'This project couldn\'t be opened. Your original file was kept unchanged; new drawings will be saved as a new project.',
   'add': 'Add',
   'addAsSticker': 'Add as Sticker',
   'addAudio': 'Add Audio',

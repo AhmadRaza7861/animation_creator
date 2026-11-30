@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:clarity_flutter/clarity_flutter.dart';
 import 'package:dummy/utils/theme/theme.dart';
@@ -12,6 +13,7 @@ import 'core/localization/app_language.dart';
 import 'core/localization/app_localizations.dart';
 import 'core/localization/locale_provider.dart';
 import 'core/services/analytics_service.dart';
+import 'core/utils/app_path_provider.dart';
 import 'core/services/runtime_font_service.dart';
 import 'features/projects/data/project_repository.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
@@ -36,6 +38,8 @@ void main() async {
 
   await LanguageService.loadSavedLocale();
   RuntimeFontService.instance.init();
+  // Free storage left by exports/imports that were interrupted earlier.
+  unawaited(AppPathProvider.cleanStaleTempWorkDirs());
   AnalyticsService.instance.syncDefaultUserProperties(
     languageCode: LanguageService.currentLocale.languageCode,
     themeMode: 'light',
@@ -50,11 +54,19 @@ void main() async {
     CustomAppBarTheme.lightSystemUiOverlayStyle,
   );
 
+  // Report errors but NEVER kill the app. This used to call exit(1) in
+  // release builds, so any reported error — an image that failed to load,
+  // an exception in one button's handler, a build error in one widget —
+  // instantly closed the whole app and lost unsaved work.
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.dumpErrorToConsole(details);
-    if (kReleaseMode) {
-      exit(1);
-    }
+    _reportNonFatalError(details.exception, details.stack, details.library);
+  };
+  // Uncaught errors outside the widget tree (async gaps, timers, plugins).
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    debugPrint('Uncaught async error: $error\n$stack');
+    _reportNonFatalError(error, stack, 'async');
+    return true; // handled: keep running
   };
 
   final String clarityProjectId = (!kIsWeb && Platform.isAndroid)
@@ -74,6 +86,33 @@ void main() async {
         clarityConfig: config,
       ),
     ),
+  );
+}
+
+int _reportedErrorCount = 0;
+const int _maxReportedErrorsPerSession = 20;
+
+/// Sends a short, privacy-safe summary of an error to Firebase Analytics as
+/// an `app_error` event (the app has no Crashlytics). Capped per session so a
+/// per-frame error can't flood analytics.
+void _reportNonFatalError(Object error, StackTrace? stack, String? source) {
+  if (_reportedErrorCount >= _maxReportedErrorsPerSession) return;
+  _reportedErrorCount++;
+  String clip(String s) => s.length <= 100 ? s : s.substring(0, 100);
+  final String firstFrame = (stack?.toString().split('\n').firstWhere(
+            (String l) => l.contains('package:dummy/'),
+            orElse: () => '',
+          ) ??
+          '')
+      .trim();
+  AnalyticsService.instance.logEvent(
+    name: 'app_error',
+    parameters: <String, Object>{
+      'source': clip(source ?? 'unknown'),
+      'type': clip(error.runtimeType.toString()),
+      'message': clip(error.toString()),
+      if (firstFrame.isNotEmpty) 'location': clip(firstFrame),
+    },
   );
 }
 

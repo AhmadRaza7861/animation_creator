@@ -1,6 +1,7 @@
 // ES Translations
 const Map<String, String> esTranslations = {
   'active': 'ACTIVO',
+  'projectLoadFailedMessage': 'No se pudo abrir este proyecto. Tu archivo original se conserva sin cambios; los nuevos dibujos se guardarán como un proyecto nuevo.',
   'add': 'Añadir',
   'addAsSticker': 'Añadir como Sticker',
   'addAudio': 'Añadir Audio',

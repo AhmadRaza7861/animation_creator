@@ -1,6 +1,7 @@
 // HI Translations
 const Map<String, String> hiTranslations = {
   'active': 'सक्रिय',
+  'projectLoadFailedMessage': 'यह प्रोजेक्ट खुल नहीं सका। आपकी मूल फ़ाइल बिना बदलाव के सुरक्षित है; नई ड्रॉइंग एक नए प्रोजेक्ट के रूप में सहेजी जाएगी।',
   'add': 'जोड़ें',
   'addAsSticker': 'स्टिकर के रूप में जोड़ें',
   'addAudio': 'ऑडियो जोड़ें',

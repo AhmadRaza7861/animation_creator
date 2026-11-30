@@ -1,6 +1,7 @@
 // DE Translations
 const Map<String, String> deTranslations = {
   'active': 'AKTIV',
+  'projectLoadFailedMessage': 'Dieses Projekt konnte nicht geöffnet werden. Deine Originaldatei bleibt unverändert; neue Zeichnungen werden als neues Projekt gespeichert.',
   'add': 'Hinzufügen',
   'addAsSticker': 'Als Sticker hinzufügen',
   'addAudio': 'Audio hinzufügen',

@@ -1,6 +1,7 @@
 // TR Translations
 const Map<String, String> trTranslations = {
   'active': 'AKTİF',
+  'projectLoadFailedMessage': 'Bu proje açılamadı. Orijinal dosyanız değiştirilmeden korundu; yeni çizimler yeni bir proje olarak kaydedilecek.',
   'add': 'Ekle',
   'addAsSticker': 'Çıkartma Olarak Ekle',
   'addAudio': 'Ses Ekle',

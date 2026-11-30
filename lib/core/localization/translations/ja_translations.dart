@@ -1,6 +1,7 @@
 // JA Translations
 const Map<String, String> jaTranslations = {
   'active': 'アクティブ',
+  'projectLoadFailedMessage': 'このプロジェクトを開けませんでした。元のファイルはそのまま保持されています。新しい描画は新しいプロジェクトとして保存されます。',
   'add': '追加',
   'addAsSticker': 'ステッカーとして追加',
   'addAudio': '音声ファイル追加',

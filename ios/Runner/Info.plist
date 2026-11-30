@@ -52,5 +52,9 @@
 	<string>Used to take pictures for drawing canvas background or stickers</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Used to select pictures for drawing canvas background or stickers</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Used to save your exported animations to your photo library</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used to record voice and sound for your animations</string>
 </dict>
 </plist>

@@ -3044,7 +3044,14 @@ class DrawingController extends ChangeNotifier {
   /// Get JSON list of all layers and their full state including history
   Future<List<Map<String, dynamic>>> getLayersConfig() async {
     final List<Map<String, dynamic>> out = [];
-    for (final layer in layers) {
+    // Yield to the event loop every ~8 ms. One frame can hold thousands of
+    // strokes plus nested lasso stickers (ShapeSticker → ClippedHistory →
+    // earlier stickers …); serialising it in one go blocked Android's main
+    // thread (shared with Dart) and caused "Input dispatching timed out" ANRs.
+    // `layers` is snapshotted because it may change during a yield; each
+    // layer's history is already snapshotted via sublist below.
+    final Stopwatch sliceTimer = Stopwatch()..start();
+    for (final layer in List<LayerData>.of(layers)) {
       final List<Map<String, dynamic>> historyJson = [];
       final activeHistory = layer.history.sublist(
         0,
@@ -3072,6 +3079,10 @@ class DrawingController extends ChangeNotifier {
           await content.prepareExport();
         }
         historyJson.add(content.toJson());
+        if (sliceTimer.elapsedMilliseconds >= 8) {
+          await Future<void>.delayed(Duration.zero);
+          sliceTimer.reset();
+        }
       }
       out.add({
         'id': layer.id,

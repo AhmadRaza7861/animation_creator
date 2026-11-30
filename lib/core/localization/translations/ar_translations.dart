@@ -1,6 +1,7 @@
 // AR Translations
 const Map<String, String> arTranslations = {
   'active': 'نشط',
+  'projectLoadFailedMessage': 'تعذّر فتح هذا المشروع. تم الاحتفاظ بملفك الأصلي دون تغيير، وسيتم حفظ الرسومات الجديدة كمشروع جديد.',
   'add': 'إضافة',
   'addAsSticker': 'إضافة كملصق',
   'addAudio': 'إضافة ملف صوتي',

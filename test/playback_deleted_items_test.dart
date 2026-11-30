@@ -38,7 +38,7 @@ void main() {
       // Record painting via FramePainter
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      const painter = FramePainter(controller);
+      final painter = FramePainter(controller);
 
       // Painting should execute cleanly without drawing deleted items
       painter.paint(canvas, const Size(200, 200));
@@ -95,7 +95,7 @@ void main() {
 
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      const painter = FramePainter(controller);
+      final painter = FramePainter(controller);
 
       painter.paint(canvas, const Size(200, 200));
       final picture = recorder.endRecording();

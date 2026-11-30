@@ -54,6 +54,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Offset? _brushPanelDragStart;
   Offset? _brushPanelPosition;
   Offset? _rulerBarPosition;
+  bool _loadFailureShown = false;
 
   @override
   void initState() {
@@ -140,13 +141,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _showSettingsSheet(BuildContext context, EditorController controller) {
+    final parentNavigator = Navigator.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (context) {
+      builder: (sheetContext) {
         return Consumer(
           builder: (context, ref, child) {
             final currentController = ref.watch(
@@ -177,7 +179,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           ),
                           IconButton(
                             icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: () => Navigator.pop(sheetContext),
                           ),
                         ],
                       ),
@@ -212,9 +214,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           color: Colors.black45,
                         ),
                         onTap: () async {
-                          Navigator.pop(context);
-                          final result = await Navigator.push(
-                            context,
+                          Navigator.pop(sheetContext);
+                          // Settings reads the project from disk and the
+                          // editor reloads it afterwards: save first, or
+                          // strokes drawn since the last autosave are lost.
+                          await currentController.flushToDisk();
+                          if (!mounted) return;
+                          final result = await parentNavigator.push(
                             MaterialPageRoute(
                               builder: (context) => CreateProjectScreen(
                                 repository: currentController.repository,
@@ -223,7 +229,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                             ),
                           );
                           if (result == true) {
-                            currentController.loadProjectData();
+                            await currentController.loadProjectData();
+                            currentController.invalidateThumbnail();
                           }
                         },
                       ),
@@ -1124,6 +1131,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         progressNotifier: controller.loadingProgressNotifier,
         statusNotifier: controller.loadingStatusNotifier,
       );
+    }
+
+    if (controller.projectLoadFailed && !_loadFailureShown) {
+      _loadFailureShown = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(context.tr('projectLoadFailedMessage')),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      });
     }
 
     return PopScope(
@@ -2459,7 +2479,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                 onTap: () async {
                                   final ok = await controller
                                       .pasteLassoSelection();
-                                  if (ok) {
+                                  if (ok && context.mounted) {
                                     Fluttertoast.showToast(
                                       msg: context.tr('selectionPasted'),
                                       backgroundColor: const Color(0xFFFF9318),

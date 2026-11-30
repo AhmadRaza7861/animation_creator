@@ -38,6 +38,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
   // Projects search state
   String _projectSearchQuery = '';
   final TextEditingController _projectSearchController = TextEditingController();
+  bool _isOpeningProject = false;
   bool _isBackfillingThumbnails = false;
   final Set<String> _checkedMissingThumbKeys = <String>{};
 
@@ -190,21 +191,27 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
   }
 
   Future<void> _openProject(ProjectMeta project) async {
-    AnalyticsService.instance.logProjectOpened(
-      projectId: project.id,
-      frameCount: project.frameCount,
-    );
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => EditorScreen(
-          projectId: project.id,
+    if (_isOpeningProject) return;
+    _isOpeningProject = true;
+    try {
+      AnalyticsService.instance.logProjectOpened(
+        projectId: project.id,
+        frameCount: project.frameCount,
+      );
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => EditorScreen(
+            projectId: project.id,
+          ),
         ),
-      ),
-    );
-    if (mounted) {
-      await RatingStrategyService.recordReturnedFromEditor(context);
-      await _loadProjects();
+      );
+      if (mounted) {
+        await RatingStrategyService.recordReturnedFromEditor(context);
+        await _loadProjects();
+      }
+    } finally {
+      _isOpeningProject = false;
     }
   }
 
@@ -272,15 +279,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
 
     if (newTitle != null && newTitle.trim().isNotEmpty) {
       try {
-        final projectData = await widget.repository.loadProject(project.id);
-        if (projectData != null) {
-          await widget.repository.saveProject(
-            projectId: project.id,
-            title: newTitle.trim(),
-            state: projectData.state,
-            thumbnailBytes: null,
-          );
-        }
+        // One locked read-modify-write: can't overwrite a concurrent editor save.
+        await widget.repository.updateProject(
+          project.id,
+          title: newTitle.trim(),
+        );
       } catch (e) {
         debugPrint('Error renaming project: $e');
       }

@@ -49,6 +49,12 @@ class Eraser extends PaintContent {
     canvas.drawPath(drawPath.path, paint.copyWith(blendMode: BlendMode.clear));
   }
 
+  /// Where this eraser erased. Was not overridden (empty path), so every
+  /// eraser seemed to sit at (0,0): the Select tool never moved erasers along
+  /// with the stroke they cut, and erased parts "came back" after selecting.
+  @override
+  Path getPath() => drawPath.path;
+
   @override
   Eraser copy() => Eraser.data(
     drawPath: drawPath.copy(),

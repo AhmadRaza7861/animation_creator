@@ -35,6 +35,7 @@ class ToolbarPanel extends ConsumerStatefulWidget {
 class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
   final ImagePicker _picker = ImagePicker();
   final ScrollController _toolbarScrollController = ScrollController();
+  bool _isOpeningExport = false;
 
   @override
   void dispose() {
@@ -43,37 +44,47 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
   }
 
   Future<ui.Image> _getFileImage(String path) async {
-    final Completer<ui.Image> completer = Completer<ui.Image>();
     final File file = File(path);
     if (!await file.exists()) {
       throw Exception('Image file does not exist at $path');
     }
     final Uint8List bytes = await file.readAsBytes();
-    ui.decodeImageFromList(bytes, (ui.Image img) {
-      completer.complete(img);
-    });
-    return completer.future;
+    // decodeImageFromList never calls back for a damaged/unsupported image,
+    // which froze the import forever. instantiateImageCodec throws instead,
+    // and the caller's try/catch handles it.
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
   }
 
-  void _showExportBottomSheet(WidgetRef ref) {
-    final controller = ref.read(editorControllerProvider(widget.projectId));
-    if (controller.activeSticker != null) {
-      controller.stampActiveSticker();
-    }
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MakeMovieScreen(
-          canvases: controller.canvases,
-          globalBackground: controller.globalBackground,
-          initialMovieName: controller.projectName,
-          initialFormat: controller.exportType,
-          fps: controller.fps,
-          projectAspectRatio: controller.aspectRatio,
-          audioState: controller.audioState,
+  Future<void> _showExportBottomSheet(WidgetRef ref) async {
+    if (_isOpeningExport) return;
+    _isOpeningExport = true;
+    try {
+      final controller = ref.read(editorControllerProvider(widget.projectId));
+      if (controller.activeSticker != null) {
+        controller.stampActiveSticker();
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MakeMovieScreen(
+            canvases: controller.canvases,
+            globalBackground: controller.globalBackground,
+            initialMovieName: controller.projectName,
+            initialFormat: controller.exportType,
+            fps: controller.fps,
+            projectAspectRatio: controller.aspectRatio,
+            audioState: controller.audioState,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _isOpeningExport = false;
+    }
   }
 
   @override
@@ -1431,7 +1442,7 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
       },
     );
 
-    if (selectedOption == null || !mounted) return;
+    if (selectedOption == null || !mounted || !context.mounted) return;
 
     if (selectedOption == 'video') {
       await VideoImportHelper.importVideo(
@@ -1448,13 +1459,13 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
           maxHeight: 2560,
           imageQuality: 95,
         );
-        if (file != null && mounted) {
+        if (file != null && mounted && context.mounted) {
           final ui.Image image = await _getFileImage(file.path);
           controller.addImageSticker(image, imageUrl: file.path);
         }
       } catch (e) {
         debugPrint('Error picking sticker image: $e');
-        if (mounted) {
+        if (mounted && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('Could not pick image: $e'),
