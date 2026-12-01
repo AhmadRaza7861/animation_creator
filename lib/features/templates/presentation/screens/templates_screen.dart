@@ -81,12 +81,16 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
 
   List<TemplateModel> _getFilteredTemplates() {
     return _allTemplates.where((t) {
-      // Search filter
+      // Search filter (matches both localized UI text and English titles/categories)
       if (_searchQuery.isNotEmpty) {
         final q = _searchQuery.toLowerCase();
-        final matchTitle = t.name.toLowerCase().contains(q);
-        final matchDesc = t.description.toLowerCase().contains(q);
-        if (!matchTitle && !matchDesc) return false;
+        final matchTitle = t.name.toLowerCase().contains(q) ||
+            t.getLocalizedName(context).toLowerCase().contains(q);
+        final matchDesc = t.description.toLowerCase().contains(q) ||
+            t.getLocalizedDescription(context).toLowerCase().contains(q);
+        final matchCat = t.category.toLowerCase().contains(q) ||
+            t.getLocalizedCategory(context).toLowerCase().contains(q);
+        if (!matchTitle && !matchDesc && !matchCat) return false;
       }
 
       // Category filter
@@ -243,8 +247,28 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 _buildCategoryTab(
+                                  TutorialsData.categoryAnimalsAndCreatures,
+                                  label: '🐾 ${context.tr('catAnimalsAndCreatures')}',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildCategoryTab(
+                                  TutorialsData.categoryExpressionsAndActing,
+                                  label: '😮 ${context.tr('catExpressionsAndActing')}',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildCategoryTab(
+                                  TutorialsData.categoryStickmanAndAction,
+                                  label: '⚡ ${context.tr('catStickmanAndAction')}',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildCategoryTab(
                                   TutorialsData.categoryVFXAndElements,
                                   label: '💥 ${context.tr('catVFXAndElements')}',
+                                ),
+                                const SizedBox(width: 8),
+                                _buildCategoryTab(
+                                  TutorialsData.categoryCreativeAndMotion,
+                                  label: '🎨 ${context.tr('catCreativeAndMotion')}',
                                 ),
                                 const SizedBox(width: 8),
                                 _buildCategoryTab(
@@ -257,14 +281,20 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                           const SizedBox(height: 10),
 
                           // Difficulty Filter Row
-                          Row(
-                            children: [
-                              _buildDifficultyFilter(null, context.tr('allLevels')),
-                              const SizedBox(width: 6),
-                              _buildDifficultyFilter(TutorialDifficulty.beginner, '🟢 ${context.tr('beginner')}'),
-                              const SizedBox(width: 6),
-                              _buildDifficultyFilter(TutorialDifficulty.intermediate, '🟠 ${context.tr('medium')}'),
-                            ],
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            child: Row(
+                              children: [
+                                _buildDifficultyFilter(null, context.tr('allLevels')),
+                                const SizedBox(width: 6),
+                                _buildDifficultyFilter(TutorialDifficulty.beginner, '🟢 ${context.tr('beginner')}'),
+                                const SizedBox(width: 6),
+                                _buildDifficultyFilter(TutorialDifficulty.intermediate, '🟠 ${context.tr('medium')}'),
+                                const SizedBox(width: 6),
+                                _buildDifficultyFilter(TutorialDifficulty.advanced, '🔴 ${context.tr('master')}'),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 14),
 
@@ -272,14 +302,19 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                context.tr('tutorialsAvailableCount'),
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: ColorConstants.darkText,
+                              Flexible(
+                                child: Text(
+                                  '${filteredTemplates.length} ${context.tr('tutorialsAvailableCount')}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: ColorConstants.darkText,
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               Text(
                                 context.tr('tapToPracticeAndInspect'),
                                 style: const TextStyle(
@@ -314,6 +349,23 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                                 color: ColorConstants.mediumText,
                               ),
                             ),
+                            if (_selectedCategory != 'All' ||
+                                _selectedDifficulty != null ||
+                                _searchQuery.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              TextButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    _selectedCategory = 'All';
+                                    _selectedDifficulty = null;
+                                    _searchQuery = '';
+                                    _searchController.clear();
+                                  });
+                                },
+                                icon: const Icon(Icons.refresh_rounded, size: 18),
+                                label: Text(context.tr('resetFilters')),
+                              ),
+                            ],
                           ],
                         ),
                       ),

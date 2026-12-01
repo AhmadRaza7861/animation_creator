@@ -51,6 +51,9 @@ class TemplateModel {
   final bool isCompleted;
   final bool isInProgress;
   final Map<String, dynamic>? projectState;
+  final String animatorsTip;
+  final List<String> recommendedTools;
+  final List<int> keyFrameNumbers;
 
   const TemplateModel({
     required this.id,
@@ -67,6 +70,9 @@ class TemplateModel {
     this.isCompleted = false,
     this.isInProgress = false,
     this.projectState,
+    this.animatorsTip = '',
+    this.recommendedTools = const [],
+    this.keyFrameNumbers = const [],
   });
 
   String getLocalizedName(BuildContext context) {
@@ -85,7 +91,11 @@ class TemplateModel {
     if (category == 'Animation Basics') return context.tr('catAnimationBasics');
     if (category == 'The 12 Principles') return context.tr('catThe12Principles');
     if (category == 'Character & Motion') return context.tr('catCharacterAndLocomotion');
+    if (category == 'Animals & Creatures') return context.tr('catAnimalsAndCreatures');
+    if (category == 'Expressions & Acting') return context.tr('catExpressionsAndActing');
+    if (category == 'Stickman & Action') return context.tr('catStickmanAndAction');
     if (category == 'VFX & Elements') return context.tr('catVFXAndElements');
+    if (category == 'Creative & Motion') return context.tr('catCreativeAndMotion');
     if (category == 'Master Practice') return context.tr('catMasterPractice');
     return category;
   }
@@ -116,6 +126,9 @@ class TemplateModel {
     bool? isCompleted,
     bool? isInProgress,
     Map<String, dynamic>? projectState,
+    String? animatorsTip,
+    List<String>? recommendedTools,
+    List<int>? keyFrameNumbers,
   }) {
     return TemplateModel(
       id: id ?? this.id,
@@ -132,6 +145,9 @@ class TemplateModel {
       isCompleted: isCompleted ?? this.isCompleted,
       isInProgress: isInProgress ?? this.isInProgress,
       projectState: projectState ?? this.projectState,
+      animatorsTip: animatorsTip ?? this.animatorsTip,
+      recommendedTools: recommendedTools ?? this.recommendedTools,
+      keyFrameNumbers: keyFrameNumbers ?? this.keyFrameNumbers,
     );
   }
 }
