@@ -142,16 +142,26 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
     try {
       final all = await TutorialsData.loadAllTutorials();
       if (mounted) {
-        // Pick 6 great diverse tutorials for Home
-        final ids = [
+        // Pick diverse featured tutorials across categories for Home
+        const List<String> ids = [
           'bouncing_ball',
           'squash_and_stretch',
-          'pendulum_swing',
           'walk_cycle',
-          'water_drop_and_splash',
-          'morphing_shapes',
+          'cat_walk',
+          'stickman_backflip',
+          'water_splash',
+          'birthday_cake_loop',
+          'two_character_pass',
+          'heavy_monster_stomp',
+          'shape_morphing',
         ];
-        _featuredTemplates = all.where((t) => ids.contains(t.id)).toList();
+        final Map<String, TemplateModel> byId = {
+          for (final t in all) t.id: t,
+        };
+        _featuredTemplates = [
+          for (final id in ids)
+            if (byId.containsKey(id)) byId[id]!,
+        ];
         if (_featuredTemplates.isEmpty && all.isNotEmpty) {
           _featuredTemplates = all.take(6).toList();
         }

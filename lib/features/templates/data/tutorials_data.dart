@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../domain/template_model.dart';
+import 'tutorial_coach_notes.dart';
 import 'tutorial_project_builder.dart';
 
 class TutorialDefinition {
@@ -32,7 +33,11 @@ class TutorialsData {
   static const String categoryAnimationBasics = 'Animation Basics';
   static const String categoryThe12Principles = 'The 12 Principles';
   static const String categoryCharacterAndLocomotion = 'Character & Motion';
+  static const String categoryAnimalsAndCreatures = 'Animals & Creatures';
+  static const String categoryExpressionsAndActing = 'Expressions & Acting';
+  static const String categoryStickmanAndAction = 'Stickman & Action';
   static const String categoryVFXAndElements = 'VFX & Elements';
+  static const String categoryCreativeAndMotion = 'Creative & Motion';
   static const String categoryMasterPractice = 'Master Practice';
 
   static const List<TutorialDefinition> definitions = [
@@ -331,7 +336,199 @@ class TutorialsData {
     ),
 
     // =========================================================================
-    // 4. VFX & ELEMENTS (Fluids, Fire, Electricity & Particles)
+    // 4. ANIMALS & CREATURES (Quadrupeds, Flight & Fluid Locomotion)
+    // =========================================================================
+    TutorialDefinition(
+      id: 'cat_walk',
+      name: 'Cat Stalk & Walk',
+      subtitle: '4-beat quadruped paw cycle, spine wave & swaying tail',
+      category: categoryAnimalsAndCreatures,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 9,
+    ),
+    TutorialDefinition(
+      id: 'hopping_bunny',
+      name: 'Hopping Bunny',
+      subtitle: 'Coiled hop arc with floppy ear overlap & bounce',
+      category: categoryAnimalsAndCreatures,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 6,
+    ),
+    TutorialDefinition(
+      id: 'swimming_fish',
+      name: 'Swimming Koi Fish',
+      subtitle: 'Top-down S-curve body wave propulsion & trailing fin',
+      category: categoryAnimalsAndCreatures,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 6,
+    ),
+    TutorialDefinition(
+      id: 'butterfly_flutter',
+      name: 'Butterfly Flight',
+      subtitle: 'Figure-8 float path with rhythmic twin wing flaps',
+      category: categoryAnimalsAndCreatures,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 5,
+    ),
+    TutorialDefinition(
+      id: 'dog_tail_wag',
+      name: 'Happy Puppy Wag',
+      subtitle: 'Joyful head tilt, bouncy ears & whip-like tail wag loop',
+      category: categoryAnimalsAndCreatures,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 12,
+      estimatedMinutes: 5,
+    ),
+    TutorialDefinition(
+      id: 'frog_leap',
+      name: 'Frog Pond Leap',
+      subtitle: 'Lily-pad crouch, mid-air leg stretch & ripple splashdown',
+      category: categoryAnimalsAndCreatures,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 18,
+      estimatedMinutes: 8,
+    ),
+
+    // =========================================================================
+    // 5. EXPRESSIONS & ACTING (Emotion, Comedy & Character Appeal)
+    // =========================================================================
+    TutorialDefinition(
+      id: 'surprise_take',
+      name: 'Classic Double Take',
+      subtitle: 'Shock recoil, pop-out eyes, jaw drop & comedic snap settle',
+      category: categoryExpressionsAndActing,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 7,
+    ),
+    TutorialDefinition(
+      id: 'laugh_cycle',
+      name: 'Belly Laugh Loop',
+      subtitle: 'Shoulder heave rhythm, happy squint eyes & mouth bounce',
+      category: categoryExpressionsAndActing,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 14,
+      estimatedMinutes: 6,
+    ),
+    TutorialDefinition(
+      id: 'angry_steam',
+      name: 'Comic Rage & Steam',
+      subtitle: 'Furrowed brows, quivering head shake & puffing steam',
+      category: categoryExpressionsAndActing,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 7,
+    ),
+    TutorialDefinition(
+      id: 'sleepy_yawn',
+      name: 'Sleepy Yawn & Stretch',
+      subtitle: 'Drooping eyelids, slow mouth stretch & floating Zs',
+      category: categoryExpressionsAndActing,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 18,
+      estimatedMinutes: 6,
+    ),
+    TutorialDefinition(
+      id: 'heart_eyes_crush',
+      name: 'Love & Heart Eyes',
+      subtitle: 'Pop-in heart pupils, blushing cheeks & floating hearts',
+      category: categoryExpressionsAndActing,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 14,
+      estimatedMinutes: 5,
+    ),
+    TutorialDefinition(
+      id: 'head_nod_agree',
+      name: 'Emphatic Head Nod',
+      subtitle: '3D face-centerline pitch with squash & stretch timing',
+      category: categoryExpressionsAndActing,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 14,
+      estimatedMinutes: 5,
+    ),
+
+    // =========================================================================
+    // 6. STICKMAN & ACTION (Fight Timing, Parkour, Sports & Anime)
+    // =========================================================================
+    TutorialDefinition(
+      id: 'stickman_punch',
+      name: 'Power Punch Combo',
+      subtitle: 'Windup twist, smear-frame strike & impact shockwave',
+      category: categoryStickmanAndAction,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 7,
+    ),
+    TutorialDefinition(
+      id: 'stickman_backflip',
+      name: 'Parkour Backflip',
+      subtitle: 'Deep crouch launch, tucked mid-air somersault & landing',
+      category: categoryStickmanAndAction,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 18,
+      estimatedMinutes: 10,
+    ),
+    TutorialDefinition(
+      id: 'soccer_kick',
+      name: 'Flying Soccer Kick',
+      subtitle: 'Scissor-kick strike pose & spinning ball arc',
+      category: categoryStickmanAndAction,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 18,
+      estimatedMinutes: 8,
+    ),
+    TutorialDefinition(
+      id: 'anime_power_aura',
+      name: 'Anime Power-Up Aura',
+      subtitle: 'Braced hero stance, surging flame aura & floating debris',
+      category: categoryStickmanAndAction,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 9,
+    ),
+    TutorialDefinition(
+      id: 'katana_dash',
+      name: 'Lightning Dash Step',
+      subtitle: 'Flash-step vanish, afterimage streaks & razor slash',
+      category: categoryStickmanAndAction,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 10,
+    ),
+    TutorialDefinition(
+      id: 'skateboard_ollie',
+      name: 'Skateboard Ollie',
+      subtitle: 'Tail snap pop, mid-air board tuck & smooth landing',
+      category: categoryStickmanAndAction,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 18,
+      estimatedMinutes: 8,
+    ),
+
+    // =========================================================================
+    // 7. VFX & ELEMENTS (Fluids, Fire, Electricity & Particles)
     // =========================================================================
     TutorialDefinition(
       id: 'water_splash',
@@ -405,77 +602,221 @@ class TutorialsData {
     ),
 
     // =========================================================================
-    // 5. MASTER PRACTICE (Cinematics, Complex Physics & Sequencing)
+    // 8. CREATIVE & MOTION (Cards, Social Overlays, Loops & Storytelling)
     // =========================================================================
     TutorialDefinition(
-      id: 'keys_and_inbetweens',
-      name: 'Keys & Inbetweens',
-      subtitle: 'Studio workflow: key poses first, breakdown inbetweens next',
-      category: categoryMasterPractice,
+      id: 'birthday_cake_loop',
+      name: 'Animated Birthday Card',
+      subtitle: 'Flickering candle flame, frosting cake & confetti greeting loop',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 14,
+      estimatedMinutes: 5,
+    ),
+    TutorialDefinition(
+      id: 'subscribe_bell_cta',
+      name: 'Like & Bell Social CTA',
+      subtitle: 'Ringing notification bell & pop burst for video creators',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 6,
+    ),
+    TutorialDefinition(
+      id: 'kinetic_typography',
+      name: 'Kinetic Word Bounce',
+      subtitle: 'Staggered elastic letter pop with comic burst accents',
+      category: categoryCreativeAndMotion,
       difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 7,
+    ),
+    TutorialDefinition(
+      id: 'loading_morph_spinner',
+      name: 'Motion Graphics Loader',
+      subtitle: 'Eased orbiting UI dots & pulsing geometric loop',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 5,
+    ),
+    TutorialDefinition(
+      id: 'cozy_rain_window',
+      name: 'Cozy Lofi Rain Loop',
+      subtitle: 'Falling windowpane rain & rising hot-mug steam curls',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 6,
+    ),
+    TutorialDefinition(
+      id: 'rocket_launch_story',
+      name: 'Rocket Countdown Launch',
+      subtitle: 'Launchpad shake, billowing smoke & accelerating liftoff',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.intermediate,
+      isPro: false,
+      frameCount: 20,
+      estimatedMinutes: 9,
+    ),
+    TutorialDefinition(
+      id: 'flower_bloom_timelapse',
+      name: 'Blooming Flower Story',
+      subtitle: 'Sprouting stem sway, leaf unfurl & full blossom crown',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.beginner,
+      isPro: false,
+      frameCount: 18,
+      estimatedMinutes: 7,
+    ),
+    TutorialDefinition(
+      id: 'camera_zoom_storyboard',
+      name: 'Cinematic Camera Push-In',
+      subtitle: 'Rule-of-thirds viewfinder zoom onto a dramatic cliff hero',
+      category: categoryCreativeAndMotion,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 16,
       estimatedMinutes: 9,
     ),
+
+    // =========================================================================
+    // 9. MASTER PRACTICE (Cinematics, Complex Physics & Sequencing)
+    // =========================================================================
+    TutorialDefinition(
+      id: 'keys_and_inbetweens',
+      name: 'Keys & Inbetweens',
+      subtitle: 'Studio pose-to-pose leap: keys first, breakdowns & timing charts next',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 10,
+    ),
     TutorialDefinition(
       id: 'arm_whip',
       name: 'The Kinetic Whip',
-      subtitle: 'Energy wave propagating through shoulder, elbow, and hand',
+      subtitle: '6-joint cascading energy wave with terminal crack trail',
       category: categoryMasterPractice,
-      difficulty: TutorialDifficulty.intermediate,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 16,
-      estimatedMinutes: 8,
+      estimatedMinutes: 10,
     ),
     TutorialDefinition(
       id: 'push_heavy_vs_light',
       name: 'Push: Heavy vs Light',
-      subtitle: 'Body lean angles, foot bracing, and physical resistance',
+      subtitle: 'Two-arm brace, trembling muscle strain & staggered crate inertia',
       category: categoryMasterPractice,
-      difficulty: TutorialDifficulty.intermediate,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 24,
-      estimatedMinutes: 10,
+      estimatedMinutes: 11,
     ),
     TutorialDefinition(
       id: 'pendulum_losing_energy',
       name: 'Damped Decay',
       subtitle: 'Natural friction dampening energy over consecutive swings',
       category: categoryMasterPractice,
-      difficulty: TutorialDifficulty.intermediate,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 24,
-      estimatedMinutes: 8,
+      estimatedMinutes: 9,
     ),
     TutorialDefinition(
       id: 'sword_slash',
       name: 'Sword Slash & Trail',
-      subtitle: 'Kinetic blade swing with sweeping crescent speed-arc trail',
+      subtitle: 'Combat lunge with sweeping crescent smear & follow-through recovery',
       category: categoryMasterPractice,
-      difficulty: TutorialDifficulty.intermediate,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 14,
-      estimatedMinutes: 8,
+      estimatedMinutes: 10,
     ),
     TutorialDefinition(
       id: 'bird_flight',
       name: 'Bird Flight & Wing Flap',
       subtitle: 'Folded upstroke, powerful downward push & gliding air catch',
       category: categoryMasterPractice,
-      difficulty: TutorialDifficulty.intermediate,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 16,
-      estimatedMinutes: 9,
+      estimatedMinutes: 10,
     ),
     TutorialDefinition(
       id: 'camera_parallax',
       name: '3D Depth Parallax',
-      subtitle: 'Multi-plane foreground, midground & mountains depth scrolling',
+      subtitle: 'Seamless multi-plane foreground, hills & peaks depth scrolling',
       category: categoryMasterPractice,
-      difficulty: TutorialDifficulty.intermediate,
+      difficulty: TutorialDifficulty.advanced,
       isPro: false,
       frameCount: 16,
-      estimatedMinutes: 9,
+      estimatedMinutes: 10,
+    ),
+    TutorialDefinition(
+      id: 'two_character_pass',
+      name: 'Ball Toss & Catch (2 Characters)',
+      subtitle: 'Two-character timing, eye-line tracking & cushioned catch recoil',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 20,
+      estimatedMinutes: 11,
+    ),
+    TutorialDefinition(
+      id: 'sword_combo_three_hit',
+      name: '3-Hit Combo & Finisher',
+      subtitle: 'Rhythmic slash-to-uppercut chain with hit-stop freeze & ground slam',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 24,
+      estimatedMinutes: 12,
+    ),
+    TutorialDefinition(
+      id: 'drape_cape_wind',
+      name: 'Hero Cape & Cloth Wave',
+      subtitle: 'Shoulder-anchored S-curve fabric wave with continuous wind billow',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 10,
+    ),
+    TutorialDefinition(
+      id: 'dynamic_turnaround_360',
+      name: '360° Body Turnaround',
+      subtitle: 'Continuous silhouette & volume rotation through front, profile & back',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 11,
+    ),
+    TutorialDefinition(
+      id: 'heavy_monster_stomp',
+      name: 'Giant Stomp & Camera Shake',
+      subtitle: 'Massive foot slam triggering viewport rattle, fissures & rock launch',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 20,
+      estimatedMinutes: 11,
+    ),
+    TutorialDefinition(
+      id: 'perspective_chase_tunnel',
+      name: '1-Point Perspective Rush',
+      subtitle: 'Exponentially accelerating depth arches synced to a forward sprint',
+      category: categoryMasterPractice,
+      difficulty: TutorialDifficulty.advanced,
+      isPro: false,
+      frameCount: 16,
+      estimatedMinutes: 10,
     ),
   ];
 
@@ -491,6 +832,7 @@ class TutorialsData {
       );
 
       final int actualFrameCount = (projectState['canvases'] as List?)?.length ?? def.frameCount;
+      final TutorialCoachNote? coach = kTutorialCoachNotes[def.id];
 
       results.add(TemplateModel(
         id: def.id,
@@ -504,6 +846,9 @@ class TutorialsData {
         isCompleted: def.isCompleted,
         isInProgress: def.isInProgress,
         projectState: projectState,
+        animatorsTip: coach?.animatorsTip ?? '',
+        recommendedTools: coach?.recommendedTools ?? const [],
+        keyFrameNumbers: coach?.keyFrameNumbers ?? const [],
       ));
     }
 

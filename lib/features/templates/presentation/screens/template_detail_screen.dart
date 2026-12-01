@@ -29,6 +29,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   Timer? _animationTimer;
   bool _isPlaying = true;
   double _playbackSpeed = 1.0; // 0.5x, 1.0x, 2.0x
+  bool _showOnionSkin = false;
   TemplateMode _selectedMode = TemplateMode.drawAccordingTemplate;
   bool _isCreating = false;
 
@@ -216,6 +217,13 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   Widget build(BuildContext context) {
     final rawCanvas = widget.template.getCanvasForFrame(_currentFrameIndex);
     final activeCanvas = _getDisplayCanvas(rawCanvas);
+    final int prevIdx =
+        (_currentFrameIndex - 1 + widget.template.frameCount) %
+            (widget.template.frameCount > 0 ? widget.template.frameCount : 1);
+    final Map<String, dynamic>? ghostCanvas =
+        (_showOnionSkin && widget.template.frameCount > 1)
+            ? widget.template.getCanvasForFrame(prevIdx)
+            : null;
 
     final bool isTablet = MediaQuery.of(context).size.shortestSide >= 600;
 
@@ -279,11 +287,16 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 1. Interactive Studio Playback Stage
-                  _buildStudioPlaybackStage(activeCanvas),
+                  _buildStudioPlaybackStage(activeCanvas, ghostCanvas),
                   const SizedBox(height: 16),
 
                   // 2. Overview / Principle Description Card
                   _buildLessonOverviewCard(),
+                  if (widget.template.animatorsTip.isNotEmpty ||
+                      widget.template.recommendedTools.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildAnimatorsCoachCard(),
+                  ],
                   const SizedBox(height: 16),
 
                   // 3. Film-Strip Frame Scrubber
@@ -318,7 +331,10 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   }
 
   // 1. Interactive Studio Playback Stage
-  Widget _buildStudioPlaybackStage(Map<String, dynamic>? activeCanvas) {
+  Widget _buildStudioPlaybackStage(
+    Map<String, dynamic>? activeCanvas,
+    Map<String, dynamic>? ghostCanvas,
+  ) {
     final bool isTablet = MediaQuery.of(context).size.shortestSide >= 600;
     return Container(
       width: double.infinity,
@@ -342,11 +358,12 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
         borderRadius: BorderRadius.circular(23),
         child: Stack(
           children: [
-            // Clean Vector Canvas Preview
+            // Clean Vector Canvas Preview (with optional Onion Skin previous frame)
             Positioned.fill(
               child: CustomPaint(
                 painter: TutorialVectorPainter(
                   canvasData: activeCanvas,
+                  ghostCanvasData: ghostCanvas,
                   showGrid: false,
                 ),
               ),
@@ -478,70 +495,108 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                       ],
                     ),
 
-                    // Frame Indicator Pill (fixed minimum width, centered, tabular figures)
-                    Container(
-                      constraints: const BoxConstraints(minWidth: 92),
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        context.tr('frameIndexLabel', {
-                          'current': '${_currentFrameIndex + 1}',
-                          'total': '${widget.template.frameCount}',
-                        }),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: ColorConstants.darkText,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                    // Frame Indicator Pill (compact, centered, tabular figures)
+                    Flexible(
+                      child: Container(
+                        constraints: const BoxConstraints(minWidth: 72),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          context.tr('frameIndexLabel', {
+                            'current': '${_currentFrameIndex + 1}',
+                            'total': '${widget.template.frameCount}',
+                          }),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: ColorConstants.darkText,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ),
 
-                    // Playback Speed Toggle Pill (0.5x / 1.0x / 2.0x)
-                    GestureDetector(
-                      onTap: _cycleSpeed,
-                      child: Container(
-                        constraints: const BoxConstraints(minWidth: 56),
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: _playbackSpeed != 1.0
-                              ? ColorConstants.primary
-                              : const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _playbackSpeed != 1.0
-                                ? ColorConstants.primary
-                                : const Color(0xFFE2E8F0),
-                            width: 1.0,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.speed_rounded,
-                              size: 13,
-                              color: _playbackSpeed != 1.0 ? Colors.white : ColorConstants.darkText,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              '${_playbackSpeed}x',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: _playbackSpeed != 1.0 ? Colors.white : ColorConstants.darkText,
-                                fontFeatures: const [FontFeature.tabularFigures()],
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Onion Skin Preview Toggle
+                        Tooltip(
+                          message: context.tr('onionSkinPreview'),
+                          child: GestureDetector(
+                            onTap: () => setState(() => _showOnionSkin = !_showOnionSkin),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: _showOnionSkin
+                                    ? const Color(0xFF3B82F6)
+                                    : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: _showOnionSkin
+                                      ? const Color(0xFF3B82F6)
+                                      : const Color(0xFFE2E8F0),
+                                  width: 1.0,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.layers_rounded,
+                                size: 14,
+                                color: _showOnionSkin ? Colors.white : ColorConstants.darkText,
                               ),
                             ),
-                          ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 5),
+
+                        // Playback Speed Toggle Pill (0.5x / 1.0x / 2.0x)
+                        GestureDetector(
+                          onTap: _cycleSpeed,
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 50),
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: _playbackSpeed != 1.0
+                                  ? ColorConstants.primary
+                                  : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: _playbackSpeed != 1.0
+                                    ? ColorConstants.primary
+                                    : const Color(0xFFE2E8F0),
+                                width: 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.speed_rounded,
+                                  size: 13,
+                                  color: _playbackSpeed != 1.0 ? Colors.white : ColorConstants.darkText,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '${_playbackSpeed}x',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: _playbackSpeed != 1.0 ? Colors.white : ColorConstants.darkText,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -609,6 +664,97 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
     );
   }
 
+  // 2B. Animator's Pro Tip & Recommended Clipax Tools
+  Widget _buildAnimatorsCoachCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBF4),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: ColorConstants.primary.withValues(alpha: 0.25),
+          width: 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.lightbulb_rounded, size: 17, color: ColorConstants.primary),
+              const SizedBox(width: 6),
+              Text(
+                context.tr('animatorsCoachTip'),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: ColorConstants.darkText,
+                ),
+              ),
+            ],
+          ),
+          if (widget.template.animatorsTip.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.template.animatorsTip,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: ColorConstants.mediumText,
+                height: 1.35,
+              ),
+            ),
+          ],
+          if (widget.template.recommendedTools.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    '${context.tr('suggestedTools')}:',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: ColorConstants.darkText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final String tool in widget.template.recommendedTools)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Text(
+                            tool,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: ColorConstants.primaryDark,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   // 3. Film-Strip Frame Scrubber
   Widget _buildFrameScrubberStrip() {
     final bool isTablet = MediaQuery.of(context).size.shortestSide >= 600;
@@ -653,6 +799,7 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
             itemCount: widget.template.frameCount,
             itemBuilder: (context, index) {
               final isCurrent = index == _currentFrameIndex;
+              final bool isKeyFrame = widget.template.keyFrameNumbers.contains(index + 1);
               final rawFrameCanvas = widget.template.getCanvasForFrame(index);
               final frameCanvas = _getDisplayCanvas(rawFrameCanvas);
 
@@ -672,8 +819,12 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isCurrent ? ColorConstants.primary : const Color(0xFFE2E8F0),
-                      width: isCurrent ? 2.2 : 1.0,
+                      color: isCurrent
+                          ? ColorConstants.primary
+                          : (isKeyFrame
+                              ? ColorConstants.primary.withValues(alpha: 0.45)
+                              : const Color(0xFFE2E8F0)),
+                      width: isCurrent ? 2.2 : (isKeyFrame ? 1.4 : 1.0),
                     ),
                     boxShadow: isCurrent
                         ? [
@@ -716,6 +867,27 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                             ),
                           ),
                         ),
+                        if (isKeyFrame)
+                          Positioned(
+                            bottom: 3,
+                            right: 4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: ColorConstants.primary,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                context.tr('keyPoseBadge'),
+                                style: const TextStyle(
+                                  fontSize: 7.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),

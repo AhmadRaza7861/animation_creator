@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'extra_tutorial_builders.dart';
 
 class TutorialProjectBuilder {
   // Calibrated coordinate space matching mobile canvas dimensions (16:9 aspect ratio)
@@ -99,6 +100,19 @@ class TutorialProjectBuilder {
       'paint': _buildPaintMap(color: color, strokeWidth: strokeWidth, style: style),
     };
   }
+
+  static Map<String, dynamic> wrapCanvas({
+    required List<Map<String, dynamic>> guideHistory,
+    required List<Map<String, dynamic>> animHistory,
+  }) =>
+      _wrapCanvas(guideHistory: guideHistory, animHistory: animHistory);
+
+  static Map<String, dynamic> wrapProjectState({
+    required String title,
+    required int fps,
+    required List<Map<String, dynamic>> canvases,
+  }) =>
+      _wrapProjectState(title: title, fps: fps, canvases: canvases);
 
   static Map<String, dynamic> _wrapCanvas({
     required List<Map<String, dynamic>> guideHistory,
@@ -1436,58 +1450,102 @@ class TutorialProjectBuilder {
   // =========================================================================
   static Map<String, dynamic> buildKeysAndInbetweensProject() {
     const int frameCount = 16;
-    const double floorY = 160.0;
+    const double floorY = 170.0;
     final List<Map<String, dynamic>> canvases = [];
+
+    // Non-linear ease for authentic hang-time near apex (closer frames at i = 6..9)
+    double easeArcT(int i) {
+      final double u = i / (frameCount - 1);
+      // Slight slow-in/slow-out around midpoint u = 0.5
+      return 0.5 + 0.5 * math.sin((u - 0.5) * math.pi) * 0.25 + (u - 0.5) * 0.75;
+    }
 
     for (int i = 0; i < frameCount; i++) {
       final List<Map<String, dynamic>> guide = [];
       final List<Map<String, dynamic>> anim = [];
 
+      // Studio timing chart across top
       guide.add(buildStraightLineContent(
-        p1: const Offset(40, 30),
-        p2: const Offset(320, 30),
+        p1: const Offset(36, 22),
+        p2: const Offset(324, 22),
         color: const Color(0xFF94A3B8),
         strokeWidth: 1.8,
       ));
-      guide.add(buildCircleContent(
-        center: const Offset(60, 30),
-        radius: 6,
-        color: const Color(0xFFF59E0B),
-        strokeWidth: 2.5,
-        style: PaintingStyle.fill,
-      ));
-      guide.add(buildCircleContent(
-        center: const Offset(300, 30),
-        radius: 6,
-        color: const Color(0xFFF59E0B),
-        strokeWidth: 2.5,
-        style: PaintingStyle.fill,
-      ));
-
-      guide.add(buildStraightLineContent(
-        p1: const Offset(40, floorY),
-        p2: const Offset(320, floorY),
-        color: const Color(0xFF94A3B8),
-        strokeWidth: 2.0,
-      ));
-
-      final double progress = i / (frameCount - 1);
-      final double cx = 60 + (300 - 60) * progress;
-      final double cy = floorY - 20 - 70 * math.sin(progress * math.pi);
-
-      Color frameColor = const Color(0xFF06B6D4);
-      if (i == 0 || i == frameCount - 1) {
-        frameColor = const Color(0xFFF59E0B);
-      } else if (i == 8) {
-        frameColor = const Color(0xFF8B5CF6);
+      for (int k = 0; k < frameCount; k++) {
+        final double tx = 44 + 272 * easeArcT(k);
+        final bool isKey = k == 0 || k == 7 || k == frameCount - 1;
+        guide.add(buildStraightLineContent(
+          p1: Offset(tx, isKey ? 14 : 18),
+          p2: Offset(tx, isKey ? 30 : 26),
+          color: isKey ? const Color(0xFFF59E0B) : const Color(0xFF94A3B8),
+          strokeWidth: isKey ? 2.4 : 1.3,
+        ));
       }
 
-      anim.add(buildCircleContent(
-        center: Offset(cx, cy),
-        radius: 16,
-        color: frameColor,
-        strokeWidth: 4.0,
+      // Leap trajectory guide & ground plane
+      final List<Offset> arcPts = [];
+      for (int k = 0; k <= 20; k++) {
+        final double p = k / 20.0;
+        arcPts.add(Offset(54 + 252 * p, floorY - 38 - 76 * math.sin(p * math.pi)));
+      }
+      guide.add(buildSmoothLineContent(
+        points: arcPts,
+        color: const Color(0xFFE2E8F0),
+        strokeWidth: 1.6,
       ));
+      guide.add(buildStraightLineContent(
+        p1: const Offset(28, floorY),
+        p2: const Offset(332, floorY),
+        color: const Color(0xFF94A3B8),
+        strokeWidth: 2.2,
+      ));
+
+      final double t = easeArcT(i);
+      final double jumpLift = math.sin(t * math.pi); // 0 -> 1 -> 0
+      final double squash = (i <= 2 || i >= 13) ? 10.0 * (1.0 - jumpLift) : -4.0 * jumpLift;
+      final double cx = 54 + 252 * t;
+      final double hipY = floorY - 32 - 74 * jumpLift + squash * 0.7;
+
+      // Color code Key Poses (F1, F8, F16) vs Inbetweens
+      final bool isExtremeKey = i == 0 || i == frameCount - 1;
+      final bool isApexKey = i == 7;
+      final Color primaryColor = isExtremeKey
+          ? const Color(0xFFF59E0B)
+          : (isApexKey ? const Color(0xFF8B5CF6) : const Color(0xFF06B6D4));
+
+      // Active chart dot
+      guide.add(buildCircleContent(
+        center: Offset(44 + 272 * t, 22),
+        radius: 4.5,
+        color: primaryColor,
+        strokeWidth: 2,
+        style: PaintingStyle.fill,
+      ));
+
+      final double leanX = 8.0 * math.cos(t * math.pi);
+      final Offset hip = Offset(cx, hipY);
+      final Offset shoulder = Offset(cx + leanX, hipY - 24 + squash * 0.4);
+      final Offset head = Offset(shoulder.dx + leanX * 0.4, shoulder.dy - 14);
+
+      // Dynamic legs (tuck at apex, brace on launch/landing)
+      final double legTuck = 16.0 * jumpLift;
+      final Offset frontKnee = Offset(cx + 12, hipY + 14 - legTuck * 0.6);
+      final Offset frontFoot = Offset(cx + 8 - 10 * math.sin(t * math.pi), math.min(floorY, hipY + 32 - legTuck));
+      final Offset backKnee = Offset(cx - 10, hipY + 15 - legTuck * 0.4);
+      final Offset backFoot = Offset(cx - 16 + 6 * t, math.min(floorY, hipY + 32 - legTuck * 0.7));
+
+      // Expressive arms reaching toward direction of travel
+      final double armRaise = jumpLift * 22.0;
+      final Offset frontHand = Offset(shoulder.dx + 18, shoulder.dy + 4 - armRaise);
+      final Offset frontElbow = Offset((shoulder.dx + frontHand.dx) * 0.5 + 3, (shoulder.dy + frontHand.dy) * 0.5 + 5);
+      final Offset backHand = Offset(shoulder.dx - 16, shoulder.dy + 10 - armRaise * 0.5);
+
+      anim.add(buildCircleContent(center: head, radius: 10.5, color: primaryColor, strokeWidth: 3.6));
+      anim.add(buildStraightLineContent(p1: head + const Offset(0, 10), p2: hip, color: const Color(0xFF0F172A), strokeWidth: 4.0));
+      anim.add(buildSmoothLineContent(points: [shoulder, frontElbow, frontHand], color: primaryColor, strokeWidth: 3.2));
+      anim.add(buildSmoothLineContent(points: [shoulder, Offset((shoulder.dx + backHand.dx) * 0.5, shoulder.dy + 4), backHand], color: const Color(0xFF64748B), strokeWidth: 2.8));
+      anim.add(buildSmoothLineContent(points: [hip, frontKnee, frontFoot], color: const Color(0xFF0F172A), strokeWidth: 3.6));
+      anim.add(buildSmoothLineContent(points: [hip, backKnee, backFoot], color: const Color(0xFF64748B), strokeWidth: 3.2));
 
       canvases.add(_wrapCanvas(guideHistory: guide, animHistory: anim));
     }
@@ -1500,55 +1558,93 @@ class TutorialProjectBuilder {
   // =========================================================================
   static Map<String, dynamic> buildArmWhipProject() {
     const int frameCount = 16;
-    const Offset shoulder = Offset(80, 110);
+    const Offset root = Offset(52, 108);
+    const List<double> segLengths = [36, 34, 32, 30, 28, 26];
     final List<Map<String, dynamic>> canvases = [];
+
+    Offset tipAt(int frameIdx) {
+      final double phase = frameIdx * 2 * math.pi / frameCount;
+      Offset cur = root;
+      for (int s = 0; s < segLengths.length; s++) {
+        final double amp = 0.28 + s * 0.22;
+        final double angle = amp * math.sin(phase - s * 0.52);
+        cur = Offset(
+          cur.dx + segLengths[s] * math.cos(angle),
+          cur.dy + segLengths[s] * math.sin(angle),
+        );
+      }
+      return cur;
+    }
 
     for (int i = 0; i < frameCount; i++) {
       final List<Map<String, dynamic>> guide = [];
       final List<Map<String, dynamic>> anim = [];
 
+      // Fixed anchor base + horizontal neutral axis
+      guide.add(buildStraightLineContent(
+        p1: const Offset(40, 108),
+        p2: const Offset(310, 108),
+        color: const Color(0xFFE2E8F0),
+        strokeWidth: 1.5,
+      ));
       guide.add(buildCircleContent(
-        center: shoulder,
-        radius: 6,
-        color: const Color(0xFF64748B),
+        center: root,
+        radius: 7,
+        color: const Color(0xFF475569),
         strokeWidth: 2.0,
         style: PaintingStyle.fill,
       ));
 
       final double t = i * 2 * math.pi / frameCount;
-      final double elbowAngle = 0.4 * math.sin(t);
-      final double wristAngle = 0.9 * math.sin(t - 0.6);
-      final double tipAngle = 1.6 * math.sin(t - 1.2);
+      final List<Offset> chain = [root];
+      Offset cur = root;
+      for (int s = 0; s < segLengths.length; s++) {
+        final double amp = 0.28 + s * 0.22;
+        final double angle = amp * math.sin(t - s * 0.52);
+        cur = Offset(
+          cur.dx + segLengths[s] * math.cos(angle),
+          cur.dy + segLengths[s] * math.sin(angle),
+        );
+        chain.add(cur);
+      }
 
-      final Offset elbow = Offset(
-        shoulder.dx + 55 * math.cos(elbowAngle),
-        shoulder.dy + 55 * math.sin(elbowAngle),
-      );
-      final Offset wrist = Offset(
-        elbow.dx + 50 * math.cos(wristAngle),
-        elbow.dy + 50 * math.sin(wristAngle),
-      );
-      final Offset tip = Offset(
-        wrist.dx + 65 * math.cos(tipAngle),
-        wrist.dy + 65 * math.sin(tipAngle),
-      );
+      // Draw whipping segments with cascading stiffness/color gradient
+      final List<Color> segColors = [
+        const Color(0xFF0F172A),
+        const Color(0xFF1E3A8A),
+        const Color(0xFF0284C7),
+        const Color(0xFF06B6D4),
+        const Color(0xFFF59E0B),
+        const Color(0xFFEF4444),
+      ];
+      for (int s = 0; s < segLengths.length; s++) {
+        anim.add(buildStraightLineContent(
+          p1: chain[s],
+          p2: chain[s + 1],
+          color: segColors[s],
+          strokeWidth: 5.2 - s * 0.55,
+        ));
+        anim.add(buildCircleContent(
+          center: chain[s + 1],
+          radius: 3.2 - s * 0.25,
+          color: segColors[s],
+          strokeWidth: 1.5,
+          style: PaintingStyle.fill,
+        ));
+      }
 
-      anim.add(buildStraightLineContent(
-        p1: shoulder,
-        p2: elbow,
-        color: const Color(0xFF1E293B),
-        strokeWidth: 4.0,
-      ));
-      anim.add(buildStraightLineContent(
-        p1: elbow,
-        p2: wrist,
-        color: const Color(0xFF0284C7),
-        strokeWidth: 3.5,
-      ));
+      // Continuous flowing spline overlay + 2-frame tip crack trail
       anim.add(buildSmoothLineContent(
-        points: [wrist, tip],
-        color: const Color(0xFFEF4444),
-        strokeWidth: 3.5,
+        points: chain,
+        color: const Color(0x9938BDF8),
+        strokeWidth: 2.0,
+      ));
+      final Offset prevTip1 = tipAt((i - 1 + frameCount) % frameCount);
+      final Offset prevTip2 = tipAt((i - 2 + frameCount) % frameCount);
+      anim.add(buildSmoothLineContent(
+        points: [prevTip2, prevTip1, chain.last],
+        color: const Color(0xFFF97316),
+        strokeWidth: 2.6,
       ));
 
       canvases.add(_wrapCanvas(guideHistory: guide, animHistory: anim));
@@ -1562,7 +1658,7 @@ class TutorialProjectBuilder {
   // =========================================================================
   static Map<String, dynamic> buildPushHeavyVsLightProject() {
     const int frameCount = 24;
-    const double floorY = 160.0;
+    const double floorY = 166.0;
     final List<Map<String, dynamic>> canvases = [];
 
     for (int i = 0; i < frameCount; i++) {
@@ -1570,49 +1666,86 @@ class TutorialProjectBuilder {
       final List<Map<String, dynamic>> anim = [];
 
       guide.add(buildStraightLineContent(
-        p1: const Offset(30, floorY),
-        p2: const Offset(330, floorY),
+        p1: const Offset(24, floorY),
+        p2: const Offset(336, floorY),
         color: const Color(0xFF94A3B8),
         strokeWidth: 2.2,
       ));
 
-      final double pushProgress = (i / (frameCount - 1));
-      final double crateX = 190 + 35 * pushProgress;
+      // Non-linear resistance: stall & strain first (F0..7), slow grind (F8..17), yield (F18..23)
+      final double u = i / (frameCount - 1);
+      final double easePush = u < 0.35
+          ? (u * 0.14)
+          : (0.049 + math.pow((u - 0.35) / 0.65, 1.55) * 0.951);
+      final double crateX = 185 + 68 * easePush;
 
+      // True alternating effort tremor (even/odd micro-jitter while bracing)
+      final double effortFactor = i < 16 ? 1.0 : 0.45;
+      final double strainTremor = effortFactor * ((i % 2 == 0) ? 1.8 : -1.8);
+
+      // Heavy reinforced crate
       anim.add(buildRectangleContent(
-        p1: Offset(crateX, floorY - 70),
-        p2: Offset(crateX + 70, floorY),
+        p1: Offset(crateX, floorY - 76),
+        p2: Offset(crateX + 80, floorY),
         color: const Color(0xFF78350F),
-        strokeWidth: 3.5,
+        strokeWidth: 4.0,
+      ));
+      anim.add(buildStraightLineContent(
+        p1: Offset(crateX + 4, floorY - 72),
+        p2: Offset(crateX + 76, floorY - 4),
+        color: const Color(0xFFB45309),
+        strokeWidth: 2.4,
+      ));
+      anim.add(buildStraightLineContent(
+        p1: Offset(crateX + 76, floorY - 72),
+        p2: Offset(crateX + 4, floorY - 4),
+        color: const Color(0xFFB45309),
+        strokeWidth: 2.4,
       ));
 
-      final double manX = crateX - 25;
-      final double strainWobble = 2 * math.sin(i * 3 * math.pi);
+      // Steep 45-degree straining pusher anchored behind crate
+      final double stepCycle = math.sin(i * 0.55);
+      final Offset hands = Offset(crateX - 2, floorY - 46 + strainTremor * 0.4);
+      final Offset shoulder = Offset(crateX - 38 + strainTremor, floorY - 52 + strainTremor * 0.4);
+      final Offset head = Offset(shoulder.dx + 4, shoulder.dy - 14);
+      final Offset hip = Offset(shoulder.dx - 28, floorY - 28);
+      final Offset backFoot = Offset(hip.dx - 26 + (i >= 8 ? stepCycle * 4 : 0), floorY);
+      final Offset backKnee = Offset((hip.dx + backFoot.dx) * 0.5 + 3, (hip.dy + floorY) * 0.5 - 3);
+      final Offset frontFoot = Offset(hip.dx + 16, floorY);
+      final Offset frontKnee = Offset(hip.dx + 14, floorY - 16);
 
-      anim.add(buildCircleContent(
-        center: Offset(manX - 25 + strainWobble, floorY - 50),
-        radius: 11,
-        color: const Color(0xFFEF4444),
-        strokeWidth: 3.5,
+      // Two arms locked stiff against crate
+      anim.add(buildSmoothLineContent(
+        points: [shoulder, Offset((shoulder.dx + hands.dx) * 0.5, shoulder.dy + 4), hands],
+        color: const Color(0xFF64748B),
+        strokeWidth: 3.2,
       ));
-      anim.add(buildStraightLineContent(
-        p1: Offset(manX - 25 + strainWobble, floorY - 40),
-        p2: Offset(manX - 55, floorY - 15),
-        color: const Color(0xFF1E1B39),
-        strokeWidth: 3.5,
+      anim.add(buildSmoothLineContent(points: [hip, backKnee, backFoot], color: const Color(0xFF64748B), strokeWidth: 3.6));
+      anim.add(buildStraightLineContent(p1: hip, p2: shoulder, color: const Color(0xFF0F172A), strokeWidth: 4.4));
+      anim.add(buildCircleContent(center: head, radius: 11, color: const Color(0xFFEF4444), strokeWidth: 3.6));
+      anim.add(buildSmoothLineContent(points: [hip, frontKnee, frontFoot], color: const Color(0xFF0F172A), strokeWidth: 4.0));
+      anim.add(buildSmoothLineContent(
+        points: [shoulder, Offset((shoulder.dx + hands.dx) * 0.5, shoulder.dy - 2), hands],
+        color: const Color(0xFFEA580C),
+        strokeWidth: 3.6,
       ));
-      anim.add(buildStraightLineContent(
-        p1: Offset(manX - 22, floorY - 38),
-        p2: Offset(crateX, floorY - 45),
-        color: const Color(0xFF1E1B39),
-        strokeWidth: 3.5,
-      ));
-      anim.add(buildStraightLineContent(
-        p1: Offset(manX - 55, floorY - 15),
-        p2: Offset(manX - 80, floorY),
-        color: const Color(0xFF1E1B39),
-        strokeWidth: 3.5,
-      ));
+
+      // Friction/strain dust sparks under crate edge & rear foot
+      if (i % 3 != 0 && u > 0.2) {
+        anim.add(buildCircleContent(
+          center: Offset(crateX + 4, floorY - 3),
+          radius: 2.8,
+          color: const Color(0xFFD97706),
+          strokeWidth: 1.5,
+          style: PaintingStyle.fill,
+        ));
+        anim.add(buildStraightLineContent(
+          p1: Offset(shoulder.dx - 8, head.dy - 8),
+          p2: Offset(shoulder.dx - 14, head.dy - 14),
+          color: const Color(0xFFEF4444),
+          strokeWidth: 2.0,
+        ));
+      }
 
       canvases.add(_wrapCanvas(guideHistory: guide, animHistory: anim));
     }
@@ -1625,37 +1758,61 @@ class TutorialProjectBuilder {
   // =========================================================================
   static Map<String, dynamic> buildDampedDecayProject() {
     const int frameCount = 24;
-    const Offset pivot = Offset(180, 25);
-    const double length = 115.0;
-    const double initialAngle = 0.75;
+    const Offset pivot = Offset(180, 26);
+    const double length = 118.0;
+    const double initialAngle = 0.82;
 
     final List<Map<String, dynamic>> canvases = [];
+
+    Offset bobAt(int frameIdx) {
+      final double d = math.exp(-frameIdx / 10.0);
+      final double a = initialAngle * d * math.sin(frameIdx * 3 * math.pi / 8.0);
+      return Offset(pivot.dx + length * math.sin(a), pivot.dy + length * math.cos(a));
+    }
 
     for (int i = 0; i < frameCount; i++) {
       final List<Map<String, dynamic>> guide = [];
       final List<Map<String, dynamic>> anim = [];
 
+      // Swing arc track guide
+      final List<Offset> arcGuide = [];
+      for (double a = -initialAngle; a <= initialAngle; a += 0.08) {
+        arcGuide.add(Offset(pivot.dx + length * math.sin(a), pivot.dy + length * math.cos(a)));
+      }
+      guide.add(buildSmoothLineContent(
+        points: arcGuide,
+        color: const Color(0xFFE2E8F0),
+        strokeWidth: 1.8,
+      ));
+      guide.add(buildStraightLineContent(
+        p1: const Offset(150, 26),
+        p2: const Offset(210, 26),
+        color: const Color(0xFF64748B),
+        strokeWidth: 3.0,
+      ));
       guide.add(buildCircleContent(
         center: pivot,
-        radius: 4,
+        radius: 4.5,
         color: const Color(0xFF64748B),
         strokeWidth: 2,
         style: PaintingStyle.fill,
       ));
 
-      final double decay = math.exp(-i / 10.0);
-      final double currentAngle = initialAngle * decay * math.sin(i * 3 * math.pi / 8.0);
-
-      final Offset bobCenter = Offset(
-        pivot.dx + length * math.sin(currentAngle),
-        pivot.dy + length * math.cos(currentAngle),
-      );
+      final Offset bobCenter = bobAt(i);
+      if (i > 0) {
+        final Offset prev = bobAt(i - 1);
+        anim.add(buildSmoothLineContent(
+          points: [prev, bobCenter],
+          color: const Color(0x886366F1),
+          strokeWidth: 5.0,
+        ));
+      }
 
       anim.add(buildStraightLineContent(
         p1: pivot,
         p2: bobCenter,
         color: const Color(0xFF1E293B),
-        strokeWidth: 3.0,
+        strokeWidth: 3.2,
       ));
       anim.add(buildCircleContent(
         center: bobCenter,
@@ -3106,57 +3263,111 @@ class TutorialProjectBuilder {
   // =========================================================================
   static Map<String, dynamic> buildSwordSlashProject() {
     const int frameCount = 14;
-
+    const double floorY = 166.0;
     final List<Map<String, dynamic>> canvases = [];
 
     for (int i = 0; i < frameCount; i++) {
       final List<Map<String, dynamic>> guide = [];
       final List<Map<String, dynamic>> anim = [];
 
+      guide.add(buildStraightLineContent(
+        p1: const Offset(30, floorY),
+        p2: const Offset(330, floorY),
+        color: const Color(0xFF94A3B8),
+        strokeWidth: 2.0,
+      ));
+
       // Crescent slash arc guide
       final List<Offset> arcGuide = [];
-      for (double a = -0.8; a <= 1.8; a += 0.1) {
-        arcGuide.add(Offset(180 + 110 * math.cos(a), 110 + 75 * math.sin(a)));
+      for (double a = -1.35; a <= 1.15; a += 0.12) {
+        arcGuide.add(Offset(175 + 98 * math.cos(a), 102 + 68 * math.sin(a)));
       }
       guide.add(buildSmoothLineContent(
         points: arcGuide,
         color: const Color(0xFFFDE68A),
-        strokeWidth: 1.5,
+        strokeWidth: 1.6,
       ));
 
+      // Fighter coils back (0..3), explodes into lunge (4..8), settles (9..13)
+      double lungeX;
+      double bladeAngle;
       if (i <= 3) {
-        // Windup ready stance
-        anim.add(buildStraightLineContent(
-          p1: const Offset(90, 140),
-          p2: const Offset(130, 60),
-          color: const Color(0xFF3B82F6),
-          strokeWidth: 4.5,
-        ));
-      } else if (i >= 4 && i <= 8) {
-        // Lightning fast crescent speed-arc slash
-        final List<Offset> slashBlade = [];
-        for (double a = -0.4; a <= 1.6; a += 0.15) {
-          slashBlade.add(Offset(180 + 115 * math.cos(a), 105 + 75 * math.sin(a)));
+        final double u = i / 3.0;
+        lungeX = 112 - 14 * u;
+        bladeAngle = -2.25 - 0.35 * u;
+      } else if (i <= 8) {
+        final double u = (i - 4) / 4.0;
+        final double ease = 1.0 - math.pow(1.0 - u, 2.2);
+        lungeX = 98 + 64 * ease;
+        bladeAngle = -2.1 + 3.25 * ease;
+      } else {
+        final double u = (i - 9) / 4.0;
+        lungeX = 162 - 6 * u;
+        bladeAngle = 1.15 + 0.18 * math.sin(u * math.pi);
+      }
+
+      final Offset hip = Offset(lungeX, floorY - 36);
+      final Offset shoulder = Offset(lungeX + (i >= 4 ? 14 : -8), hip.dy - 26);
+      final Offset head = Offset(shoulder.dx + 4, shoulder.dy - 14);
+      final Offset hand = Offset(shoulder.dx + (i <= 3 ? -12 : 24), shoulder.dy + 2);
+      final Offset bladeTip = Offset(hand.dx + 72 * math.cos(bladeAngle), hand.dy + 72 * math.sin(bladeAngle));
+
+      // Fighter silhouette
+      anim.add(buildCircleContent(center: head, radius: 10.5, color: const Color(0xFF0F172A), strokeWidth: 3.6));
+      anim.add(buildStraightLineContent(p1: shoulder, p2: hip, color: const Color(0xFF0F172A), strokeWidth: 4.2));
+      anim.add(buildSmoothLineContent(
+        points: [hip, Offset(hip.dx - 18, floorY - 18), Offset(hip.dx - 34, floorY)],
+        color: const Color(0xFF64748B),
+        strokeWidth: 3.6,
+      ));
+      anim.add(buildSmoothLineContent(
+        points: [hip, Offset(hip.dx + 22, floorY - 20), Offset(hip.dx + 24, floorY)],
+        color: const Color(0xFF0F172A),
+        strokeWidth: 3.8,
+      ));
+      anim.add(buildSmoothLineContent(
+        points: [shoulder, Offset((shoulder.dx + hand.dx) * 0.5, shoulder.dy + 6), hand],
+        color: const Color(0xFF0F172A),
+        strokeWidth: 3.6,
+      ));
+
+      // Progressive sweeping crescent smear arc during strike frames (i = 4..8)
+      if (i >= 4 && i <= 8) {
+        final double u = (i - 4) / 4.0;
+        final double endA = -1.6 + 2.85 * (1.0 - math.pow(1.0 - u, 1.8));
+        final double startA = math.max(-2.1, endA - 1.75);
+        final List<Offset> outerSmear = [];
+        final List<Offset> innerSmear = [];
+        for (int s = 0; s <= 12; s++) {
+          final double a = startA + (endA - startA) * (s / 12.0);
+          outerSmear.add(Offset(hand.dx + 76 * math.cos(a), hand.dy + 76 * math.sin(a)));
+          innerSmear.add(Offset(hand.dx + 58 * math.cos(a), hand.dy + 58 * math.sin(a)));
         }
         anim.add(buildSmoothLineContent(
-          points: slashBlade,
+          points: outerSmear,
           color: const Color(0xFFF59E0B),
-          strokeWidth: 6.0,
+          strokeWidth: 6.5,
         ));
         anim.add(buildSmoothLineContent(
-          points: slashBlade,
-          color: const Color(0xFFFFFFFF),
-          strokeWidth: 2.5,
-        ));
-      } else {
-        // Follow through sword resting
-        anim.add(buildStraightLineContent(
-          p1: const Offset(230, 80),
-          p2: const Offset(280, 160),
-          color: const Color(0xFF3B82F6),
-          strokeWidth: 4.5,
+          points: innerSmear,
+          color: const Color(0xFFFEF08A),
+          strokeWidth: 3.0,
         ));
       }
+
+      // Katana blade + guard
+      anim.add(buildStraightLineContent(
+        p1: hand,
+        p2: bladeTip,
+        color: const Color(0xFF2563EB),
+        strokeWidth: 4.5,
+      ));
+      anim.add(buildStraightLineContent(
+        p1: Offset(hand.dx - 6 * math.sin(bladeAngle), hand.dy + 6 * math.cos(bladeAngle)),
+        p2: Offset(hand.dx + 6 * math.sin(bladeAngle), hand.dy - 6 * math.cos(bladeAngle)),
+        color: const Color(0xFFF59E0B),
+        strokeWidth: 3.2,
+      ));
 
       canvases.add(_wrapCanvas(guideHistory: guide, animHistory: anim));
     }
@@ -3177,57 +3388,90 @@ class TutorialProjectBuilder {
       final List<Map<String, dynamic>> guide = [];
       final List<Map<String, dynamic>> anim = [];
 
-      final double flightBob = math.sin(2 * math.pi * i / frameCount) * 10.0;
-      final Offset birdCenter = Offset(bodyX, 100.0 + flightBob);
+      // Full cycle: downstroke (0..7) pushes body up; upstroke (8..15) folds wing
+      final double theta = 2 * math.pi * i / frameCount;
+      final double flightBob = -math.sin(theta) * 14.0;
+      final Offset birdCenter = Offset(bodyX, 102.0 + flightBob);
 
       guide.add(buildCircleContent(
         center: birdCenter,
-        radius: 40,
+        radius: 48,
         color: const Color(0xFFE2E8F0),
         strokeWidth: 1.5,
       ));
 
-      // Bird body
+      // Tail feathers + elliptical body + beak + eye
+      anim.add(buildSmoothLineContent(
+        points: [
+          Offset(birdCenter.dx - 22, birdCenter.dy + 2),
+          Offset(birdCenter.dx - 44, birdCenter.dy - 4 + math.sin(theta) * 5),
+          Offset(birdCenter.dx - 40, birdCenter.dy + 8 + math.sin(theta) * 5),
+        ],
+        color: const Color(0xFF1E293B),
+        strokeWidth: 3.5,
+      ));
       anim.add(buildCircleContent(
         center: birdCenter,
         radius: 16,
         isEllipse: true,
-        rx: 24,
+        rx: 25,
         ry: 12,
         color: const Color(0xFF0F172A),
         strokeWidth: 4.0,
       ));
-      // Beak
+      anim.add(buildCircleContent(
+        center: Offset(birdCenter.dx + 15, birdCenter.dy - 3),
+        radius: 2.5,
+        color: const Color(0xFF0F172A),
+        strokeWidth: 1.5,
+        style: PaintingStyle.fill,
+      ));
       anim.add(buildStraightLineContent(
-        p1: Offset(birdCenter.dx + 22, birdCenter.dy - 2),
-        p2: Offset(birdCenter.dx + 34, birdCenter.dy + 2),
+        p1: Offset(birdCenter.dx + 23, birdCenter.dy - 2),
+        p2: Offset(birdCenter.dx + 37, birdCenter.dy + 2),
         color: const Color(0xFFF97316),
-        strokeWidth: 3.5,
+        strokeWidth: 3.8,
       ));
 
-      // Articulated wings (Upstroke F0..7, Downstroke F8..15)
-      final double wingAngle = math.sin(2 * math.pi * i / frameCount) * 0.9;
-      final double tipY = birdCenter.dy - 38 * math.sin(wingAngle + math.pi / 2);
+      // True full-range shoulder & lagged primary-tip wave
+      // Positive flap pushes wings downward (+Y), negative lifts upward (-Y)
+      final double innerSweep = -math.cos(theta) * 30.0; // -30 (up) .. +30 (down)
+      final double outerTipY = -math.cos(theta - 0.65) * 52.0; // lagged whip for natural fold
+      final double spanX = 52.0 - (math.max(0.0, -innerSweep) * 0.35);
 
-      // Left & Right Wings
+      // Far wing (offset slightly forward & muted for 3/4 depth)
       anim.add(buildSmoothLineContent(
         points: [
-          Offset(birdCenter.dx - 6, birdCenter.dy),
-          Offset(birdCenter.dx - 18, birdCenter.dy + (tipY - birdCenter.dy) * 0.6),
-          Offset(birdCenter.dx - 45, tipY),
+          Offset(birdCenter.dx + 4, birdCenter.dy - 6),
+          Offset(birdCenter.dx + 14, birdCenter.dy - 6 + innerSweep * 0.9),
+          Offset(birdCenter.dx + spanX * 0.72, birdCenter.dy - 6 + outerTipY * 0.9),
+        ],
+        color: const Color(0xFF60A5FA),
+        strokeWidth: 3.8,
+      ));
+
+      // Near primary wing (bold articulated 3-joint span)
+      anim.add(buildSmoothLineContent(
+        points: [
+          Offset(birdCenter.dx - 4, birdCenter.dy - 2),
+          Offset(birdCenter.dx - 16, birdCenter.dy + innerSweep),
+          Offset(birdCenter.dx - spanX, birdCenter.dy + outerTipY),
         ],
         color: const Color(0xFF2563EB),
-        strokeWidth: 4.5,
+        strokeWidth: 4.8,
       ));
-      anim.add(buildSmoothLineContent(
-        points: [
-          Offset(birdCenter.dx + 6, birdCenter.dy),
-          Offset(birdCenter.dx + 18, birdCenter.dy + (tipY - birdCenter.dy) * 0.6),
-          Offset(birdCenter.dx + 45, tipY),
-        ],
-        color: const Color(0xFF3B82F6),
-        strokeWidth: 4.5,
-      ));
+
+      // Downstroke airflow streaks
+      if (i >= 1 && i <= 6) {
+        anim.add(buildSmoothLineContent(
+          points: [
+            Offset(birdCenter.dx - 38, birdCenter.dy + 34),
+            Offset(birdCenter.dx - 44, birdCenter.dy + 48),
+          ],
+          color: const Color(0xFF93C5FD),
+          strokeWidth: 2.2,
+        ));
+      }
 
       canvases.add(_wrapCanvas(guideHistory: guide, animHistory: anim));
     }
@@ -3240,55 +3484,71 @@ class TutorialProjectBuilder {
   // =========================================================================
   static Map<String, dynamic> buildCameraParallaxProject() {
     const int frameCount = 16;
+    const double leftX = 20.0;
+    const double rightX = 340.0;
+    const double spanW = rightX - leftX; // 320.0 seamless loop period
 
     final List<Map<String, dynamic>> canvases = [];
 
     for (int i = 0; i < frameCount; i++) {
       final List<Map<String, dynamic>> guide = [];
       final List<Map<String, dynamic>> anim = [];
+      final double u = i / frameCount; // 0.0 .. <1.0 seamless loop
 
       // Camera viewframe border guide
       guide.add(buildRectangleContent(
-        p1: const Offset(20, 20),
-        p2: const Offset(340, 180),
+        p1: const Offset(leftX, 20),
+        p2: const Offset(rightX, 182),
         color: const Color(0xFF94A3B8),
         strokeWidth: 2.0,
       ));
 
-      // 1. Distant Mountain Range (Slow: dx = i * 2.5)
-      final double bgShift = (i * 2.5) % 80.0;
+      // 1. Distant Mountain Range (1x slow cycle, seamless periodic wave)
+      final List<Offset> bgPts = [];
+      for (int s = 0; s <= 16; s++) {
+        final double x = leftX + spanW * (s / 16.0);
+        final double phase = 2 * math.pi * ((x - leftX) / spanW + u);
+        final double y = 84 - 24 * math.sin(phase * 2).abs() - 10 * math.cos(phase);
+        bgPts.add(Offset(x, y));
+      }
       anim.add(buildSmoothLineContent(
-        points: [
-          Offset(20, 120),
-          Offset(90 - bgShift, 70),
-          Offset(180 - bgShift, 110),
-          Offset(270 - bgShift, 60),
-          Offset(340, 120),
-        ],
+        points: bgPts,
         color: const Color(0xFF93C5FD),
         strokeWidth: 3.0,
       ));
 
-      // 2. Midground Rolling Hills (Medium: dx = i * 6.0)
-      final double mgShift = (i * 6.0) % 120.0;
+      // 2. Midground Rolling Hills (2x medium speed, seamless periodic wave)
+      final List<Offset> mgPts = [];
+      for (int s = 0; s <= 16; s++) {
+        final double x = leftX + spanW * (s / 16.0);
+        final double phase = 2 * math.pi * ((x - leftX) / spanW + u * 2.0);
+        final double y = 132 + 13 * math.sin(phase * 2 + 0.5);
+        mgPts.add(Offset(x, y));
+      }
       anim.add(buildSmoothLineContent(
-        points: [
-          Offset(20, 145),
-          Offset(110 - mgShift, 120),
-          Offset(220 - mgShift, 140),
-          Offset(340, 135),
-        ],
+        points: mgPts,
         color: const Color(0xFF34D399),
         strokeWidth: 4.0,
       ));
 
-      // 3. Foreground Fence Post (Fast: dx = i * 14.0)
-      final double fgX = (340 - (i * 18.0)) % 320 + 20;
+      // 3. Foreground Fence & Rails (4x fast speed, seamless wrap inside [leftX, rightX])
+      const int postCount = 3;
+      final double step = spanW / postCount;
+      for (int p = 0; p < postCount; p++) {
+        final double raw = (p * step - u * spanW) % spanW;
+        final double postX = leftX + (raw < 0 ? raw + spanW : raw);
+        anim.add(buildStraightLineContent(
+          p1: Offset(postX, 128),
+          p2: Offset(postX, 182),
+          color: const Color(0xFF78350F),
+          strokeWidth: 5.5,
+        ));
+      }
       anim.add(buildStraightLineContent(
-        p1: Offset(fgX, 120),
-        p2: Offset(fgX, 180),
-        color: const Color(0xFF78350F),
-        strokeWidth: 6.0,
+        p1: const Offset(leftX, 152),
+        p2: const Offset(rightX, 152),
+        color: const Color(0xFF92400E),
+        strokeWidth: 3.0,
       ));
 
       canvases.add(_wrapCanvas(guideHistory: guide, animHistory: anim));
@@ -3398,7 +3658,7 @@ class TutorialProjectBuilder {
         return buildCameraParallaxProject();
 
       default:
-        return buildBouncingBallProject();
+        return ExtraTutorialBuilders.tryBuild(tutorialId) ?? buildBouncingBallProject();
     }
   }
 
@@ -3523,9 +3783,14 @@ class TutorialProjectBuilder {
 /// CustomPainter that renders any vector canvas frame accurately
 class TutorialVectorPainter extends CustomPainter {
   final Map<String, dynamic>? canvasData;
+  final Map<String, dynamic>? ghostCanvasData;
   final bool showGrid;
 
-  const TutorialVectorPainter({this.canvasData, this.showGrid = true});
+  const TutorialVectorPainter({
+    this.canvasData,
+    this.ghostCanvasData,
+    this.showGrid = true,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3551,12 +3816,32 @@ class TutorialVectorPainter extends CustomPainter {
     canvas.save();
     canvas.translate(offsetX, offsetY);
     canvas.scale(scale, scale);
+    canvas.clipRect(Rect.fromLTWH(0, 0, validRefW, validRefH));
 
-    final layers = canvasData!['layers'] as List<dynamic>? ?? [];
+    if (ghostCanvasData != null) {
+      _paintCanvasLayers(
+        canvas,
+        ghostCanvasData!,
+        overrideColor: const Color(0xFF3B82F6),
+        alphaScale: 0.22,
+      );
+    }
+    _paintCanvasLayers(canvas, canvasData!);
+
+    canvas.restore();
+  }
+
+  static void _paintCanvasLayers(
+    Canvas canvas,
+    Map<String, dynamic> sourceCanvas, {
+    Color? overrideColor,
+    double alphaScale = 1.0,
+  }) {
+    final layers = sourceCanvas['layers'] as List<dynamic>? ?? [];
     for (final layer in layers) {
       final lMap = layer as Map<String, dynamic>;
       if (lMap['isVisible'] == false) continue;
-      final double opacity = (lMap['opacity'] as num?)?.toDouble() ?? 1.0;
+      final double opacity = ((lMap['opacity'] as num?)?.toDouble() ?? 1.0) * alphaScale;
       final history = lMap['history'] as List<dynamic>? ?? [];
 
       for (final item in history) {
@@ -3565,7 +3850,7 @@ class TutorialVectorPainter extends CustomPainter {
         final paintMap = hMap['paint'] as Map<String, dynamic>?;
         if (paintMap == null) continue;
 
-        final Color baseColor = Color(paintMap['color'] as int? ?? Colors.black.toARGB32());
+        final Color baseColor = overrideColor ?? Color(paintMap['color'] as int? ?? Colors.black.toARGB32());
         final Color paintColor = baseColor.withValues(alpha: (baseColor.a * opacity).clamp(0.0, 1.0));
         final double strokeW = (paintMap['strokeWidth'] as num?)?.toDouble() ?? 3.5;
         final style = PaintingStyle.values[paintMap['style'] as int? ?? PaintingStyle.stroke.index];
@@ -3624,13 +3909,13 @@ class TutorialVectorPainter extends CustomPainter {
         }
       }
     }
-
-    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant TutorialVectorPainter oldDelegate) {
-    return oldDelegate.canvasData != canvasData || oldDelegate.showGrid != showGrid;
+    return oldDelegate.canvasData != canvasData ||
+        oldDelegate.ghostCanvasData != ghostCanvasData ||
+        oldDelegate.showGrid != showGrid;
   }
 }
 
