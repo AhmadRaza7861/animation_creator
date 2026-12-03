@@ -11,6 +11,9 @@ import '../../../../core/localization/locale_provider.dart';
 import '../../../../core/widgets/app_back_button.dart';
 import '../dialogs/rate_us_dialog.dart';
 import '../dialogs/contact_us_dialog.dart';
+import '../../../premium/domain/premium_state.dart';
+import '../../../premium/presentation/providers/premium_provider.dart';
+import '../../../premium/presentation/screens/premium_screen.dart';
 import 'privacy_policy_screen.dart';
 import 'terms_of_service_screen.dart';
 import 'language_screen.dart';
@@ -34,6 +37,7 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final currentLocale = ref.watch(localeProvider);
     final currentLang = AppLanguage.fromCode(currentLocale.languageCode);
+    final premiumState = ref.watch(premiumProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FD),
@@ -59,6 +63,51 @@ class SettingsScreen extends ConsumerWidget {
           children: [
             // App Banner
             _buildAppHeaderCard(context),
+            const SizedBox(height: 24),
+
+            // Clipax Pro Section
+            _buildSectionHeader(context.tr('proSectionTitle')),
+            const SizedBox(height: 10),
+            _buildCardGroup([
+              _buildSettingsTile(
+                icon: premiumState.isPro
+                    ? Icons.verified_rounded
+                    : Icons.workspace_premium_rounded,
+                iconColor: premiumState.isPro
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFFFF9318),
+                title: premiumState.isPro
+                    ? context.tr('proActiveTitle')
+                    : context.tr('proUpgradeTitle'),
+                subtitle: premiumState.isPro
+                    ? context.tr('proActiveSubtitle')
+                    : context.tr('proUpgradeSubtitle'),
+                onTap: () => PremiumScreen.show(context),
+              ),
+              _buildDivider(),
+              _buildSettingsTile(
+                icon: Icons.restore_rounded,
+                iconColor: const Color(0xFFF59E0B),
+                title: context.tr('proRestorePurchases'),
+                subtitle: context.tr('proRestoreSubtitle'),
+                onTap: () async {
+                  final outcome = await ref
+                      .read(premiumProvider.notifier)
+                      .restorePurchases();
+                  if (!context.mounted) return;
+                  final String msg = switch (outcome.status) {
+                    PurchaseOutcomeStatus.success =>
+                      context.tr('proRestoreSuccess'),
+                    PurchaseOutcomeStatus.nothingToRestore =>
+                      context.tr('proNothingToRestore'),
+                    _ => outcome.message ?? context.tr('proRestoreFailed'),
+                  };
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(content: Text(msg)));
+                },
+              ),
+            ]),
             const SizedBox(height: 24),
 
             // Section 0: General & Preferences

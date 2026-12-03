@@ -16,8 +16,11 @@ import 'core/services/analytics_service.dart';
 import 'core/services/remote_config_service.dart';
 import 'core/utils/app_path_provider.dart';
 import 'core/services/runtime_font_service.dart';
+import 'features/premium/data/premium_cache_service.dart';
+import 'features/premium/presentation/providers/premium_provider.dart';
 import 'features/projects/data/project_repository.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
+import 'services/addHelper/ad_maniget.dart';
 import 'utils/theme/customThems/app_bar_theme.dart';
 
 void main() async {
@@ -38,6 +41,8 @@ void main() async {
   }
 
   await LanguageService.loadSavedLocale();
+  await PremiumCacheService.loadCachedIsPro();
+  AdManager.isProUser = PremiumCacheService.cachedIsPro;
   RuntimeFontService.instance.init();
   // Start fetching Remote Config but DON'T block launch on the network (this
   // used to hold a blank screen for up to 4s). The splash screen waits for
@@ -131,6 +136,8 @@ class MyApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentLocale = ref.watch(localeProvider);
+    final isPro = ref.watch(premiumProvider.select((s) => s.isPro));
+    AdManager.isProUser = isPro;
 
     return MaterialApp(
       title: 'Clipax',

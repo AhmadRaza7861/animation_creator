@@ -18,13 +18,20 @@ class AdManager {
   static AnalyticsService? analyticsService;
   static Future<void>? _initFuture;
 
+  /// Mirrors Clipax Pro entitlement status so Pro subscribers never see ads.
+  static bool isProUser = false;
+
+  /// True only when the user is not Pro AND Remote Config enables ads.
+  static bool get shouldShowAds =>
+      !isProUser && RemoteConfigService.instance.isShowAds;
+
   /// True when ads should come from Yandex instead of AdMob.
   static bool get _useYandex => RemoteConfigService.instance.isRussian;
 
   /// Initializes the ad SDK once when `Is_show_ads` is true:
   /// Yandex when `is_russian` is true, otherwise Google Mobile Ads.
   static Future<void> initialize() {
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       return Future.value();
     }
     if (_useYandex) {
@@ -48,12 +55,12 @@ class AdManager {
   static Function(AdError)? _onAdFailedToShowCallback;
 
   static void checkConsentFormStatus() {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     _checkConsentAndLoadAd(() {});
   }
 
   static void createInterstitialAd() {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     if (_useYandex) {
       unawaited(YandexAdManager.createInterstitialAd());
       return;
@@ -93,7 +100,7 @@ class AdManager {
     Function(AdError)? onAdFailed,
   })
   {
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       onAdDismissed?.call();
       return;
     }
@@ -150,7 +157,7 @@ class AdManager {
     bool Function() isFeatureAdEnabled,
   ) {
     // 1st check Is_show_ads, then check the specific feature parameter
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       return Future.value();
     }
     if (!isFeatureAdEnabled()) {
@@ -231,7 +238,7 @@ class AdManager {
   /// on every 4th click (clicks 1-3 skip, 4th shows, and repeats).
   @visibleForTesting
   static bool shouldShowApplyBrushAdOnClick() {
-    if (!RemoteConfigService.instance.isShowAds) return false;
+    if (!AdManager.shouldShowAds) return false;
     if (!RemoteConfigService.instance.isShowApplyBrushAd) return false;
     _applyBrushClickCount++;
     return _applyBrushClickCount % 4 == 0;
@@ -256,7 +263,7 @@ class AdManager {
     Function(LoadAdError)? onAdFailedToLoad,
     Function()? onAdDismissed,
   }) async {
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       onAdDismissed?.call();
       return;
     }
@@ -335,7 +342,7 @@ class AdManager {
     Function(RewardedAd)? onAdLoaded,
     Function(LoadAdError)? onAdFailedToLoad,
   }) {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     _checkConsentAndLoadAd(() {
       if (_rewardedAd == null) {
         RewardedAd.load(
@@ -372,7 +379,7 @@ class AdManager {
     Function(AdError)? onAdFailed,
     Function(RewardItem)? onUserEarnedReward,
   }) {
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       onAdDismissed?.call();
       return;
     }
@@ -424,7 +431,7 @@ class AdManager {
     Function(RewardedInterstitialAd)? onAdLoaded,
     Function(LoadAdError)? onAdFailedToLoad,
   }) {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     _checkConsentAndLoadAd(() {
       if (_rewardedInterstitialAd == null) {
         RewardedInterstitialAd.load(
@@ -463,7 +470,7 @@ class AdManager {
     Function(AdError)? onAdFailed,
     Function(RewardItem)? onUserEarnedReward,
   }) {
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       onAdDismissed?.call();
       return;
     }
@@ -513,7 +520,7 @@ class AdManager {
   static Completer<void>? _consentCompleter;
 
   static void checkConsentAndLoadAd(Function loadAdCallback) {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     // Yandex path: Google's consent form (UMP) is for AdMob only; skip it,
     // as in the other projects.
     if (_useYandex) {
@@ -590,7 +597,7 @@ class AdManager {
 
   // Simple call ConsentForm
   static void callConsentForm() {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     final params = ConsentRequestParameters();
     debugPrint("ETEER VALUEE");
     ConsentInformation.instance.requestConsentInfoUpdate(params, () async {
@@ -602,7 +609,7 @@ class AdManager {
   }
 
   static void loadForm() {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     ConsentForm.loadConsentForm(
       (ConsentForm consentForm) async {
         debugPrint("ETEER VALUEE 333");
@@ -643,7 +650,7 @@ class _NativeAdWidgetState extends State<NativeAdWidget> {
   void initState() {
     // TODO: implement initState
     super.initState();
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       _nativeAdIsFailed = true;
       return;
     }
@@ -756,7 +763,9 @@ class AppLifecycleReactor with WidgetsBindingObserver {
   }
 
   void _loadOpenAppAd() {
-    if (!RemoteConfigService.instance.shouldShowOpenAppAd) return;
+    if (AdManager.isProUser || !RemoteConfigService.instance.shouldShowOpenAppAd) {
+      return;
+    }
     if (_suppressLoadNextAd) {
       log("Ad loading suppressed this time.");
       _suppressLoadNextAd = false; // reset flag
@@ -799,7 +808,9 @@ class AppLifecycleReactor with WidgetsBindingObserver {
   }
 
   void _showAdIfAvailable() {
-    if (!RemoteConfigService.instance.shouldShowOpenAppAd) return;
+    if (AdManager.isProUser || !RemoteConfigService.instance.shouldShowOpenAppAd) {
+      return;
+    }
     if (_skipNextAd) {
       log("Ad skipped due to skipNextAd flag.");
       _skipNextAd = false;
@@ -1013,7 +1024,7 @@ class _CollapsibleBannerAdWidgetState extends State<CollapsibleBannerAdWidget> {
   }
 
   Future<void> _loadAd() async {
-    if (!RemoteConfigService.instance.isShowAds) return;
+    if (!AdManager.shouldShowAds) return;
     final AnchoredAdaptiveBannerAdSize? size =
         await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
           MediaQuery.of(context).size.width.truncate(),
@@ -1088,7 +1099,7 @@ class _BannerAdWidgetState extends State<BannerAdWidget> {
   }
 
   void _loadBannerAd() {
-    if (!RemoteConfigService.instance.isShowAds) {
+    if (!AdManager.shouldShowAds) {
       _isAdFailed = true;
       return;
     }

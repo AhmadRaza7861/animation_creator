@@ -15,8 +15,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Tutorials Catalog Tests', () {
-    test('Tutorial definitions contain all 9 categories and 3 difficulty levels', () {
-      expect(TutorialsData.definitions.length, 74);
+    test(
+      'Tutorial definitions contain all 9 categories and 3 difficulty levels',
+      () {
+        expect(TutorialsData.definitions.length, 74);
 
         final ids = TutorialsData.definitions.map((t) => t.id).toSet();
         expect(ids.length, TutorialsData.definitions.length);
@@ -31,35 +33,40 @@ void main() {
             .where((t) => t.difficulty == TutorialDifficulty.advanced)
             .toList();
 
-      expect(beginnerLessons.isNotEmpty, isTrue);
-      expect(intermediateLessons.isNotEmpty, isTrue);
-      expect(advancedLessons.length, 17);
+        expect(beginnerLessons.isNotEmpty, isTrue);
+        expect(intermediateLessons.isNotEmpty, isTrue);
+        expect(advancedLessons.length, 17);
 
         int countCat(String cat) =>
             TutorialsData.definitions.where((t) => t.category == cat).length;
 
-      expect(countCat(TutorialsData.categoryAnimationBasics), 12);
-      expect(countCat(TutorialsData.categoryThe12Principles), 10);
-      expect(countCat(TutorialsData.categoryCharacterAndLocomotion), 6);
-      expect(countCat(TutorialsData.categoryAnimalsAndCreatures), 6);
-      expect(countCat(TutorialsData.categoryExpressionsAndActing), 6);
-      expect(countCat(TutorialsData.categoryStickmanAndAction), 6);
-      expect(countCat(TutorialsData.categoryVFXAndElements), 7);
-      expect(countCat(TutorialsData.categoryCreativeAndMotion), 8);
-      expect(countCat(TutorialsData.categoryMasterPractice), 13);
+        expect(countCat(TutorialsData.categoryAnimationBasics), 12);
+        expect(countCat(TutorialsData.categoryThe12Principles), 10);
+        expect(countCat(TutorialsData.categoryCharacterAndLocomotion), 6);
+        expect(countCat(TutorialsData.categoryAnimalsAndCreatures), 6);
+        expect(countCat(TutorialsData.categoryExpressionsAndActing), 6);
+        expect(countCat(TutorialsData.categoryStickmanAndAction), 6);
+        expect(countCat(TutorialsData.categoryVFXAndElements), 7);
+        expect(countCat(TutorialsData.categoryCreativeAndMotion), 8);
+        expect(countCat(TutorialsData.categoryMasterPractice), 13);
 
-      final masterCatLessons = TutorialsData.definitions
-          .where((t) => t.category == TutorialsData.categoryMasterPractice)
-          .toList();
-      expect(
-        masterCatLessons.every((t) => t.difficulty == TutorialDifficulty.advanced),
-        isTrue,
-        reason: 'Every lesson in Master Practice must be Master difficulty',
-      );
-    });
+        final masterCatLessons = TutorialsData.definitions
+            .where((t) => t.category == TutorialsData.categoryMasterPractice)
+            .toList();
+        expect(
+          masterCatLessons.every(
+            (t) => t.difficulty == TutorialDifficulty.advanced,
+          ),
+          isTrue,
+          reason: 'Every lesson in Master Practice must be Master difficulty',
+        );
+      },
+    );
 
-    test('TutorialProjectBuilder builds decodable vector artwork for all 74 lessons', () {
-      final generatedTitles = <String>{};
+    test(
+      'TutorialProjectBuilder builds decodable vector artwork for all 74 lessons',
+      () {
+        final generatedTitles = <String>{};
 
         for (final def in TutorialsData.definitions) {
           final project = TutorialProjectBuilder.buildProjectForTutorial(
@@ -215,15 +222,16 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('74 Tutorials Available'), findsOneWidget);
-      expect(find.textContaining('Animals & Creatures'), findsOneWidget);
-      expect(find.textContaining('Stickman & Action'), findsOneWidget);
+        expect(find.text('74 Tutorials Available'), findsOneWidget);
+        expect(find.textContaining('Animals & Creatures'), findsOneWidget);
+        expect(find.textContaining('Stickman & Action'), findsOneWidget);
 
         await tester.tap(find.text('🔴 Master'));
         await tester.pump();
 
-      expect(find.text('17 Tutorials Available'), findsOneWidget);
-    });
+        expect(find.text('17 Tutorials Available'), findsOneWidget);
+      },
+    );
 
     testWidgets(
       'TemplateDetailScreen shows coach tip, KEY badge, and Onion Skin toggle',

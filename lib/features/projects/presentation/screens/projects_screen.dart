@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../main.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -20,18 +21,21 @@ import '../../../templates/data/tutorial_project_builder.dart';
 import '../../../templates/domain/template_model.dart';
 import '../../../editor/presentation/screens/editor_screen.dart';
 import '../../../../core/widgets/animated_dashed_border.dart';
+import '../../../premium/presentation/providers/premium_provider.dart';
+import '../../../premium/presentation/screens/premium_screen.dart';
+import '../../../premium/presentation/widgets/animated_pro_button.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 
-class ProjectsScreen extends StatefulWidget {
+class ProjectsScreen extends ConsumerStatefulWidget {
   final ProjectRepository repository;
 
   const ProjectsScreen({super.key, required this.repository});
 
   @override
-  State<ProjectsScreen> createState() => _ProjectsScreenState();
+  ConsumerState<ProjectsScreen> createState() => _ProjectsScreenState();
 }
 
-class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
+class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware {
   List<ProjectMeta> _projects = [];
   List<TemplateModel> _featuredTemplates = [];
   int _currentTab = 0; // 0: Home, 1: Projects
@@ -414,67 +418,80 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
   }
 
   Widget _buildHomeHeader() {
+    final bool isPro = ref.watch(premiumProvider.select((s) => s.isPro));
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              textDirection: TextDirection.ltr,
-              children: [
-                const Text(
-                  'clip',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w900,
-                    color: ColorConstants.darkText,
-                    letterSpacing: -1.0,
-                  ),
-                ),
-                ShaderMask(
-                  shaderCallback: (bounds) {
-                    return const LinearGradient(
-                      colors: [
-                        ColorConstants.primary,
-                        Color(0xFFFFB038),
-                      ],
-                    ).createShader(bounds);
-                  },
-                  child: const Text(
-                    'ax',
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                textDirection: TextDirection.ltr,
+                children: [
+                  const Text(
+                    'clip',
                     style: TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.w900,
-                      color: Colors.white,
+                      color: ColorConstants.darkText,
                       letterSpacing: -1.0,
                     ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: const BoxDecoration(
-                    color: ColorConstants.primary,
-                    shape: BoxShape.circle,
+                  ShaderMask(
+                    shaderCallback: (bounds) {
+                      return const LinearGradient(
+                        colors: [
+                          ColorConstants.primary,
+                          Color(0xFFFFB038),
+                        ],
+                      ).createShader(bounds);
+                    },
+                    child: const Text(
+                      'ax',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                        letterSpacing: -1.0,
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              '${context.tr('whereIdeasTurnIntoMotion')} ✨',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: ColorConstants.mediumText,
+                  const SizedBox(width: 4),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: ColorConstants.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                '${context.tr('whereIdeasTurnIntoMotion')} ✨',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: ColorConstants.mediumText,
+                ),
+              ),
+            ],
+          ),
         ),
-        const Spacer(),
+        const SizedBox(width: 10),
+
+        // Beast Animated Pro Button
+        AnimatedProButton(
+          isPro: isPro,
+          onTap: () => PremiumScreen.show(context),
+        ),
+        const SizedBox(width: 8),
 
         // Settings Button
         GestureDetector(

@@ -1,0 +1,1252 @@
+import 'dart:io' show Platform;
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:purchases_flutter/purchases_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../../core/localization/app_localizations.dart';
+import '../../../../core/services/analytics_service.dart';
+import '../../../settings/presentation/screens/privacy_policy_screen.dart';
+import '../../../settings/presentation/screens/terms_of_service_screen.dart';
+import '../../domain/premium_state.dart';
+import '../providers/premium_provider.dart';
+import '../widgets/premium_hero_stage.dart';
+
+/// Flagship animated paywall screen for Clipax Pro powered by RevenueCat.
+class PremiumScreen extends ConsumerStatefulWidget {
+  const PremiumScreen({super.key});
+
+  static Future<void> show(BuildContext context) {
+    return Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        fullscreenDialog: true,
+        transitionDuration: const Duration(milliseconds: 380),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            const PremiumScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.06),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  ConsumerState<PremiumScreen> createState() => _PremiumScreenState();
+}
+
+class _PremiumScreenState extends ConsumerState<PremiumScreen>
+    with TickerProviderStateMixin {
+  late final AnimationController _entranceController;
+  late final AnimationController _shimmerController;
+  bool _justUnlocked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AnalyticsService.instance.logScreenView(screenName: 'PremiumScreen');
+
+    _entranceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    )..forward();
+
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat();
+
+    Future.microtask(() {
+      if (!mounted) return;
+      final notifier = ref.read(premiumProvider.notifier);
+      notifier.initialize();
+      if (!ref.read(premiumProvider).isLoadingOfferings) {
+        notifier.loadOfferings(forceRefresh: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _entranceController.dispose();
+    _shimmerController.dispose();
+    super.dispose();
+  }
+
+  Widget _staggered(int step, Widget child) {
+    final double start = (step * 0.11).clamp(0.0, 0.7);
+    final double end = (start + 0.4).clamp(0.0, 1.0);
+    final anim = CurvedAnimation(
+      parent: _entranceController,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: anim,
+      builder: (context, inner) {
+        return Opacity(
+          opacity: anim.value,
+          child: Transform.translate(
+            offset: Offset(0, 18 * (1 - anim.value)),
+            child: inner,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
+  Future<void> _handleSubscribe() async {
+    HapticFeedback.mediumImpact();
+    final outcome =
+        await ref.read(premiumProvider.notifier).purchaseSelectedPackage();
+    if (!mounted) return;
+
+    switch (outcome.status) {
+      case PurchaseOutcomeStatus.success:
+        setState(() => _justUnlocked = true);
+        HapticFeedback.heavyImpact();
+        _showToastBanner(context.tr('proWelcomeMessage'), isSuccess: true);
+        await Future<void>.delayed(const Duration(milliseconds: 1150));
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+        break;
+      case PurchaseOutcomeStatus.cancelled:
+        break;
+      case PurchaseOutcomeStatus.pending:
+        _showToastBanner(
+          outcome.message ?? context.tr('proPurchasePending'),
+          isSuccess: false,
+        );
+        break;
+      case PurchaseOutcomeStatus.nothingToRestore:
+      case PurchaseOutcomeStatus.unavailable:
+      case PurchaseOutcomeStatus.error:
+        _showToastBanner(
+          outcome.message ?? context.tr('proPurchaseFailed'),
+          isSuccess: false,
+        );
+        break;
+    }
+  }
+
+  Future<void> _handleRestore() async {
+    HapticFeedback.lightImpact();
+    final outcome = await ref.read(premiumProvider.notifier).restorePurchases();
+    if (!mounted) return;
+
+    switch (outcome.status) {
+      case PurchaseOutcomeStatus.success:
+        setState(() => _justUnlocked = true);
+        _showToastBanner(context.tr('proRestoreSuccess'), isSuccess: true);
+        break;
+      case PurchaseOutcomeStatus.nothingToRestore:
+        _showToastBanner(context.tr('proNothingToRestore'), isSuccess: false);
+        break;
+      case PurchaseOutcomeStatus.cancelled:
+        break;
+      case PurchaseOutcomeStatus.pending:
+      case PurchaseOutcomeStatus.unavailable:
+      case PurchaseOutcomeStatus.error:
+        _showToastBanner(
+          outcome.message ?? context.tr('proRestoreFailed'),
+          isSuccess: false,
+        );
+        break;
+    }
+  }
+
+  Future<void> _openPrivacyPolicy() async {
+    if (!kIsWeb && Platform.isIOS) {
+      final Uri uri = Uri.parse(
+        'https://nextgenappsmaker.blogspot.com/p/privacy-policy-nextgen-apps-maker.html',
+      );
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!ok) {
+          await launchUrl(uri);
+        }
+        return;
+      } catch (e) {
+        debugPrint('[PremiumScreen] Privacy URL launch failed: $e');
+      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+    );
+  }
+
+  Future<void> _openTerms() async {
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const TermsOfServiceScreen()),
+    );
+  }
+
+  Future<void> _openManageSubscriptions() async {
+    final Uri uri = Uri.parse('https://apps.apple.com/account/subscriptions');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('[PremiumScreen] Manage subscriptions URL failed: $e');
+    }
+  }
+
+  void _showToastBanner(String message, {required bool isSuccess}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor:
+              isSuccess ? const Color(0xFF059669) : const Color(0xFF1E293B),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          content: Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(premiumProvider);
+    final selectedPkg = state.selectedPackage;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0B0F1A),
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Color(0xFF0B0F1A),
+                Color(0xFF14182B),
+                Color(0xFF1D1128),
+              ],
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+            ),
+          ),
+          child: SafeArea(
+            child: Column(
+              children: [
+                // Top bar: Studio badge + Close button
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFFFFB038).withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 13,
+                              color: Color(0xFFFBBF24),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              context.tr('proStudioTag'),
+                              style: const TextStyle(
+                                color: Color(0xFFFDE68A),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.9,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        onPressed: state.isBusy
+                            ? null
+                            : () => Navigator.of(context).maybePop(),
+                        tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                        icon: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.10),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.14),
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.close_rounded,
+                            color: Colors.white70,
+                            size: 19,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Main Scrollable Body
+                Expanded(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Column(
+                      children: [
+                        // 1. Live Motion Hero Stage
+                        PremiumHeroStage(
+                          isCelebrating: _justUnlocked || state.isPro,
+                        ),
+
+                        // 2. Bold Headline & Subtitle
+                        _staggered(
+                          0,
+                          Column(
+                            children: [
+                              ShaderMask(
+                                shaderCallback: (bounds) {
+                                  return const LinearGradient(
+                                    colors: [
+                                      Colors.white,
+                                      Color(0xFFFDE68A),
+                                      Color(0xFFFF9318),
+                                    ],
+                                  ).createShader(bounds);
+                                },
+                                child: Text(
+                                  state.isPro
+                                      ? context.tr('proActiveTitle')
+                                      : context.tr('proScreenTitle'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 27,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -0.6,
+                                    height: 1.15,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                state.isPro
+                                    ? context.tr('proActiveSubtitle')
+                                    : context.tr('proScreenSubtitle'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.76),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // 3. Benefits 2x2 Glass Grid
+                        _staggered(1, _buildBenefitsGrid()),
+                        const SizedBox(height: 20),
+
+                        // 4. Subscription Plans or Active Status
+                        _staggered(
+                          2,
+                          state.isPro
+                              ? _buildActiveProCard()
+                              : _buildPlansSection(state),
+                        ),
+                        const SizedBox(height: 18),
+
+                        // 5. Animated CTA Button + Auto-Renewal Notice
+                        if (!state.isPro)
+                          _staggered(
+                            3,
+                            Column(
+                              children: [
+                                _BeastCtaButton(
+                                  shimmer: _shimmerController,
+                                  label: _ctaLabel(context, selectedPkg),
+                                  isLoading: state.isPurchasing,
+                                  isEnabled:
+                                      selectedPkg != null && !state.isBusy,
+                                  onTap: _handleSubscribe,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  _billingDisclosure(context, selectedPkg),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.54),
+                                    fontSize: 11.5,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        const SizedBox(height: 16),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // App Store Required Footer: Terms | Restore | Privacy
+                _buildLegalFooter(state),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBenefitsGrid() {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _BenefitGlassTile(
+                icon: Icons.block_rounded,
+                accentColor: const Color(0xFFEC4899),
+                title: context.tr('proBenefitNoAds'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _BenefitGlassTile(
+                icon: Icons.layers_rounded,
+                accentColor: const Color(0xFFFF9318),
+                title: context.tr('proBenefitUnlimited'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _BenefitGlassTile(
+                icon: Icons.hd_rounded,
+                accentColor: const Color(0xFF38BDF8),
+                title: context.tr('proBenefitExport'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _BenefitGlassTile(
+                icon: Icons.auto_awesome_rounded,
+                accentColor: const Color(0xFF10B981),
+                title: context.tr('proBenefitAcademy'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActiveProCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF10B981).withValues(alpha: 0.20),
+            const Color(0xFF0F172A).withValues(alpha: 0.85),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFF10B981).withValues(alpha: 0.55),
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.verified_user_rounded,
+            color: Color(0xFF34D399),
+            size: 36,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            context.tr('proActiveTitle'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: _openManageSubscriptions,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFFFDE68A),
+              side: BorderSide(
+                color: const Color(0xFFFBBF24).withValues(alpha: 0.6),
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+            ),
+            icon: const Icon(Icons.open_in_new_rounded, size: 17),
+            label: Text(
+              context.tr('proManageSubscription'),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlansSection(PremiumState state) {
+    if (state.isLoadingOfferings && state.packages.isEmpty) {
+      return Column(
+        children: [
+          _buildPlanSkeleton(),
+          const SizedBox(height: 12),
+          _buildPlanSkeleton(),
+        ],
+      );
+    }
+
+    if (state.packages.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              Icons.cloud_off_rounded,
+              color: Colors.white.withValues(alpha: 0.7),
+              size: 30,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              context.tr('proPlansUnavailable'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 14.5,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              context.tr('proPlansUnavailableHint'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.64),
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: () {
+                ref
+                    .read(premiumProvider.notifier)
+                    .loadOfferings(forceRefresh: true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFFF9318),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(
+                context.tr('proRetryLoad'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final selected = state.selectedPackage;
+    return Column(
+      children: [
+        for (int idx = 0; idx < state.packages.length; idx++) ...[
+          if (idx > 0) const SizedBox(height: 14),
+          _AnimatedPlanCard(
+            package: state.packages[idx],
+            isSelected: selected?.identifier == state.packages[idx].identifier,
+            savingsPercent: state.computeSavingsPercent(state.packages[idx]),
+            shimmerAnimation: _shimmerController,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              ref
+                  .read(premiumProvider.notifier)
+                  .selectPackage(state.packages[idx].identifier);
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPlanSkeleton() {
+    return AnimatedBuilder(
+      animation: _shimmerController,
+      builder: (context, _) {
+        final double shift = _shimmerController.value;
+        return Container(
+          height: 76,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: LinearGradient(
+              colors: [
+                Colors.white.withValues(alpha: 0.05),
+                Colors.white.withValues(alpha: 0.12),
+                Colors.white.withValues(alpha: 0.05),
+              ],
+              stops: [
+                (shift - 0.3).clamp(0.0, 1.0),
+                shift.clamp(0.0, 1.0),
+                (shift + 0.3).clamp(0.0, 1.0),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLegalFooter(PremiumState state) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: _openTerms,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  context.tr('termsOfService'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.62),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Text('|', style: TextStyle(color: Colors.white.withValues(alpha: 0.25))),
+          Expanded(
+            child: InkWell(
+              onTap: state.isBusy ? null : _handleRestore,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: state.isRestoring
+                    ? const Center(
+                        child: SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFFFBBF24),
+                          ),
+                        ),
+                      )
+                    : Text(
+                        context.tr('proRestorePurchases'),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFFFDE68A),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+          Text('|', style: TextStyle(color: Colors.white.withValues(alpha: 0.25))),
+          Expanded(
+            child: InkWell(
+              onTap: _openPrivacyPolicy,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  context.tr('privacyPolicy'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.62),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _ctaLabel(BuildContext context, Package? pkg) {
+    final intro = pkg?.storeProduct.introductoryPrice;
+    if (intro != null && intro.price == 0.0) {
+      return context.tr('proStartFreeTrial');
+    }
+    return context.tr('proContinueButton');
+  }
+
+  String _billingDisclosure(BuildContext context, Package? pkg) {
+    if (pkg == null) return context.tr('proCancelAnytime');
+    if (pkg.packageType == PackageType.lifetime) {
+      return context.tr('proLifetimeNote', {'price': pkg.storeProduct.priceString});
+    }
+    return context.tr('proAutoRenewNote', {'price': pkg.storeProduct.priceString});
+  }
+}
+
+class _BenefitGlassTile extends StatelessWidget {
+  final IconData icon;
+  final Color accentColor;
+  final String title;
+
+  const _BenefitGlassTile({
+    required this.icon,
+    required this.accentColor,
+    required this.title,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accentColor.withValues(alpha: 0.30),
+          width: 1.1,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: accentColor.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: accentColor, size: 17),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                height: 1.2,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnimatedPlanCard extends StatelessWidget {
+  final Package package;
+  final bool isSelected;
+  final int? savingsPercent;
+  final Animation<double> shimmerAnimation;
+  final VoidCallback onTap;
+
+  const _AnimatedPlanCard({
+    required this.package,
+    required this.isSelected,
+    required this.savingsPercent,
+    required this.shimmerAnimation,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final planType = SubscriptionPlanTypeX.fromPackage(package);
+    final StoreProduct product = package.storeProduct;
+    final String planTitle = _localizedPlanTitle(context, planType, product);
+    final String planSubtitle = _planSubtitle(context, planType, product);
+    final String? trialLabel = _trialBadgeLabel(context, product.introductoryPrice);
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedScale(
+        scale: isSelected ? 1.015 : 1.0,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AnimatedBuilder(
+              animation: shimmerAnimation,
+              builder: (context, child) {
+                return Container(
+                  padding: EdgeInsets.all(isSelected ? 2.0 : 1.1),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    gradient: isSelected
+                        ? SweepGradient(
+                            center: Alignment.center,
+                            transform: GradientRotation(
+                              shimmerAnimation.value * 2 * math.pi,
+                            ),
+                            colors: const [
+                              Color(0xFFFFB038),
+                              Color(0xFFFF5E28),
+                              Color(0xFFEC4899),
+                              Color(0xFFFFB038),
+                            ],
+                          )
+                        : null,
+                    color: isSelected
+                        ? null
+                        : Colors.white.withValues(alpha: 0.14),
+                    boxShadow: isSelected
+                        ? [
+                            BoxShadow(
+                              color: const Color(0xFFFF7A1A)
+                                  .withValues(alpha: 0.28),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: child,
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 15),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? const Color(0xFF1B1930)
+                      : const Color(0xFF131829),
+                  borderRadius: BorderRadius.circular(18.5),
+                ),
+                child: Row(
+                  children: [
+                    // Animated radio indicator
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: isSelected
+                            ? const LinearGradient(
+                                colors: [Color(0xFFFF9318), Color(0xFFFF5E28)],
+                              )
+                            : null,
+                        border: isSelected
+                            ? null
+                            : Border.all(
+                                color: Colors.white.withValues(alpha: 0.35),
+                                width: 1.6,
+                              ),
+                      ),
+                      child: isSelected
+                          ? const Icon(
+                              Icons.check_rounded,
+                              color: Colors.white,
+                              size: 14,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 12),
+
+                    // Plan name + subtitle
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            planTitle,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            planSubtitle,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.66),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Store Price
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          product.priceString,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        if (product.pricePerMonthString != null &&
+                            planType == SubscriptionPlanType.yearly)
+                          Text(
+                            '${product.pricePerMonthString}/mo',
+                            style: const TextStyle(
+                              color: Color(0xFFFDE68A),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Top-Left Dynamic Savings Pill
+            if (savingsPercent != null && savingsPercent! > 0)
+              Positioned(
+                top: -10,
+                left: 16,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFFFBBF24), Color(0xFFFF9318)],
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    context.tr('proSavePercent', {'pct': '$savingsPercent'}),
+                    style: const TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ),
+
+            // Top-Right Introductory Free Trial Pill
+            if (trialLabel != null)
+              Positioned(
+                top: -10,
+                right: 16,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF10B981), Color(0xFF06B6D4)],
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    trialLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _localizedPlanTitle(
+    BuildContext context,
+    SubscriptionPlanType type,
+    StoreProduct product,
+  ) {
+    switch (type) {
+      case SubscriptionPlanType.yearly:
+        return context.tr('proPlanYearly');
+      case SubscriptionPlanType.monthly:
+        return context.tr('proPlanMonthly');
+      case SubscriptionPlanType.weekly:
+        return context.tr('proPlanWeekly');
+      case SubscriptionPlanType.lifetime:
+        return context.tr('proPlanLifetime');
+      case SubscriptionPlanType.sixMonth:
+      case SubscriptionPlanType.threeMonth:
+      case SubscriptionPlanType.custom:
+        return product.title;
+    }
+  }
+
+  String _planSubtitle(
+    BuildContext context,
+    SubscriptionPlanType type,
+    StoreProduct product,
+  ) {
+    switch (type) {
+      case SubscriptionPlanType.yearly:
+        return context.tr('proBilledYearly');
+      case SubscriptionPlanType.monthly:
+        return context.tr('proBilledMonthly');
+      case SubscriptionPlanType.weekly:
+        return context.tr('proBilledWeekly');
+      case SubscriptionPlanType.lifetime:
+        return context.tr('proBilledOnce');
+      case SubscriptionPlanType.sixMonth:
+      case SubscriptionPlanType.threeMonth:
+      case SubscriptionPlanType.custom:
+        return product.description;
+    }
+  }
+
+  String? _trialBadgeLabel(BuildContext context, IntroductoryPrice? intro) {
+    if (intro == null || intro.price > 0) return null;
+    final int n = intro.periodNumberOfUnits;
+    switch (intro.periodUnit) {
+      case PeriodUnit.day:
+        return context.tr('proFreeTrialDays', {'count': '$n'});
+      case PeriodUnit.week:
+        return context.tr('proFreeTrialDays', {'count': '${n * 7}'});
+      case PeriodUnit.month:
+      case PeriodUnit.year:
+      case PeriodUnit.unknown:
+        return context.tr('proFreeTrialBadge');
+    }
+  }
+}
+
+class _BeastCtaButton extends StatefulWidget {
+  final Animation<double> shimmer;
+  final String label;
+  final bool isLoading;
+  final bool isEnabled;
+  final VoidCallback onTap;
+
+  const _BeastCtaButton({
+    required this.shimmer,
+    required this.label,
+    required this.isLoading,
+    required this.isEnabled,
+    required this.onTap,
+  });
+
+  @override
+  State<_BeastCtaButton> createState() => _BeastCtaButtonState();
+}
+
+class _BeastCtaButtonState extends State<_BeastCtaButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 950),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: widget.isEnabled && !widget.isLoading ? widget.onTap : null,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_pulseController, widget.shimmer]),
+        builder: (context, child) {
+          final double scale = widget.isEnabled
+              ? 1.0 + 0.018 * Curves.easeInOut.transform(_pulseController.value)
+              : 1.0;
+
+          return Transform.scale(
+            scale: scale,
+            child: Opacity(
+              opacity: widget.isEnabled ? 1.0 : 0.55,
+              child: Container(
+                width: double.infinity,
+                height: 56,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [
+                      Color(0xFFFF9318),
+                      Color(0xFFFF5E28),
+                      Color(0xFFEC4899),
+                    ],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFFF6B00)
+                          .withValues(alpha: 0.35 + 0.15 * _pulseController.value),
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // Moving gloss light streak
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _CtaSheenPainter(widget.shimmer.value),
+                      ),
+                    ),
+                    if (widget.isLoading)
+                      const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    else
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            widget.label,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Icon(
+                            Icons.arrow_forward_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CtaSheenPainter extends CustomPainter {
+  final double progress;
+  const _CtaSheenPainter(this.progress);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double x = -size.width * 0.4 + (size.width * 1.8) * progress;
+    final Rect rect = Rect.fromLTWH(x, -size.height, size.width * 0.32, size.height * 3);
+    final Paint paint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          Colors.white.withValues(alpha: 0.0),
+          Colors.white.withValues(alpha: 0.34),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(rect);
+
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.rotate(0.32);
+    canvas.translate(-size.width / 2, -size.height / 2);
+    canvas.drawRect(rect, paint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CtaSheenPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
