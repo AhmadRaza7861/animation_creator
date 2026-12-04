@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:yandex_mobileads/mobile_ads.dart';
+import 'raster_idle.dart';
 
 /// Yandex Mobile Ads, used instead of AdMob when Remote Config `is_russian`
 /// is true. Do not call this directly from screens: go through `AdManager`,
@@ -77,6 +78,8 @@ class YandexAdManager {
         onAdImpression: (_) {},
       ),
     );
+    // Let the GPU finish first (max 2 s), then always show the ad.
+    await waitForRasterIdle();
     try {
       await ad.show();
       await ad.waitForDismiss();
@@ -131,6 +134,10 @@ class YandexAdManager {
     VoidCallback? onAdDismissed,
     void Function(String error)? onAdFailed,
   }) async {
+    if (_interstitialAd != null && !_isShowingInterstitial) {
+      // Let the GPU finish first (max 2 s), then always show the ad.
+      await waitForRasterIdle();
+    }
     final InterstitialAd? ad = _interstitialAd;
     if (ad == null || _isShowingInterstitial) {
       _numLoadAttempts = 0;

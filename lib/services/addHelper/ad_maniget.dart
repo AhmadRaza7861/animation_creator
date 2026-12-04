@@ -7,6 +7,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../core/services/analytics_service.dart';
 import '../../core/services/remote_config_service.dart';
 import 'ad_helper.dart';
+import 'raster_idle.dart';
 import 'yandex_ad_manager.dart';
 
 /// Single entry point for all ads.
@@ -118,6 +119,18 @@ class AdManager {
 
     if (interstitialAd == null) {
       createInterstitialAd();
+      _onAdDismissedCallback?.call();
+      return;
+    }
+    unawaited(_showLoadedInterstitialWhenGpuIdle(onAdDismissed));
+  }
+
+  static Future<void> _showLoadedInterstitialWhenGpuIdle(
+    Function()? onAdDismissed,
+  ) async {
+    // Let the GPU finish first (max 2 s), then always show the ad.
+    await waitForRasterIdle();
+    if (interstitialAd == null) {
       _onAdDismissedCallback?.call();
       return;
     }
@@ -311,8 +324,9 @@ class AdManager {
                 },
               );
 
-              openAd!.show();
               onAdLoaded?.call();
+              // Let the GPU finish first (max 2 s), then always show the ad.
+              unawaited(waitForRasterIdle().then((_) => openAd?.show()));
             },
             onAdFailedToLoad: (error) {
               debugPrint('[AdManager] OpenAppAd failed to load: $error');
@@ -813,10 +827,22 @@ class AppLifecycleReactor with WidgetsBindingObserver {
     }
 
     if (_openAd != null) {
-      log("Showing Open App Ad...");
-      _openAd!.show();
-      _openAd = null;
+      unawaited(_showOpenAdWhenGpuIdle());
     }
+  }
+
+  Future<void> _showOpenAdWhenGpuIdle() async {
+    // Returning to the app redraws the whole screen; on slow GPUs that can
+    // take longer than the 500 ms resume delay. Let it finish (max 2 s).
+    await waitForRasterIdle();
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return; // user left again while we waited: the ad stays for next resume
+    }
+    final AppOpenAd? ad = _openAd;
+    if (ad == null) return;
+    log("Showing Open App Ad...");
+    ad.show();
+    _openAd = null;
   }
 
   @override
