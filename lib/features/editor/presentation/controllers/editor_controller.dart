@@ -3112,7 +3112,36 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Timer? _stickerSnapshotDebounce;
+  bool _stickerRebuildScheduled = false;
+
+  /// Called on every move of a live sticker gesture (rotate handle, drag,
+  /// two-finger pinch/rotate). Rendering the full frame snapshot on each
+  /// pointer event froze low-end phones, and that snapshot only feeds the
+  /// frame thumbnail. So: rebuild the canvas at most once per frame, and
+  /// refresh the snapshot once the gesture pauses. Gesture end calls
+  /// [updateSnapshot] directly, so the final thumbnail is always exact.
+  void updateActiveStickerLive() {
+    if (_isDisposed) return;
+    if (!_stickerRebuildScheduled) {
+      _stickerRebuildScheduled = true;
+      final binding = WidgetsBinding.instance;
+      binding.scheduleFrameCallback((_) {
+        _stickerRebuildScheduled = false;
+        if (!_isDisposed) notifyListeners();
+      });
+      binding.scheduleFrame();
+    }
+    _stickerSnapshotDebounce?.cancel();
+    _stickerSnapshotDebounce = Timer(const Duration(milliseconds: 150), () {
+      _stickerSnapshotDebounce = null;
+      if (!_isDisposed) updateSnapshot();
+    });
+  }
+
   void updateSnapshot() {
+    _stickerSnapshotDebounce?.cancel();
+    _stickerSnapshotDebounce = null;
     final sticker = _activeSticker;
     if (sticker != null) {
       drawingController.updateSnapshot(
@@ -4626,6 +4655,8 @@ class EditorController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    _stickerSnapshotDebounce?.cancel();
+    _stickerSnapshotDebounce = null;
     selectMarqueeNotifier.dispose();
     _autoSaveTimer?.cancel();
     _autoSaveTimer = null;

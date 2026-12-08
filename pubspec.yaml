@@ -20,7 +20,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # For ios version
 #version: 1.0.5+30
 
-version: 1.0.5+33
+version: 1.0.6+34
 
 environment:
   sdk: ^3.10.8

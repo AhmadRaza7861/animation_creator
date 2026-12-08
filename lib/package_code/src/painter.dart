@@ -420,7 +420,13 @@ class _DeepPainter extends CustomPainter {
           ..blendMode = layer.blendMode
           ..color = Colors.white.withOpacity(layer.opacity),
       );
-      layer.drawHistory(canvas, size, true);
+      // Use the frame's cached raster (one image) instead of replaying every
+      // stroke. With Impeller this layer is re-rasterised on every frame
+      // while the user draws, so replaying a detailed neighbour frame made
+      // drawing lag (~17 fps vs ~41 fps on a Galaxy A10). drawLayerCached
+      // falls back to drawHistory when no cache exists yet (and bakes one)
+      // or when the layer has images still loading — same output either way.
+      frameController.drawLayerCached(canvas, size, layer, true);
       canvas.restore();
     }
 
