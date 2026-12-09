@@ -15,6 +15,7 @@ import '../../../../../core/constants/app_assets.dart';
 import '../../../../../core/localization/app_localizations.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../services/addHelper/ad_maniget.dart';
+import '../../../../services/addHelper/raster_idle.dart';
 import '../controllers/editor_controller.dart';
 import '../controllers/editor_providers.dart';
 import '../screens/export/make_movie_screen.dart';
@@ -1459,6 +1460,7 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
       );
     } else if (selectedOption == 'gallery' || selectedOption == 'camera') {
       try {
+        await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
         final source = selectedOption == 'camera' ? ImageSource.camera : ImageSource.gallery;
         final XFile? file = await _picker.pickImage(
           source: source,

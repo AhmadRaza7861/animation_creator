@@ -189,54 +189,48 @@ class _VideoTrimmingScreenState extends State<VideoTrimmingScreen> with SingleTi
                             // Resolution badge
                             ClipRRect(
                               borderRadius: BorderRadius.circular(14),
-                              child: BackdropFilter(
-                                filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  color: Colors.black.withOpacity(0.5),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.videocam_outlined, color: Colors.white.withOpacity(0.9), size: 14),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        '${_controller.value.size.width.toInt()}x${_controller.value.size.height.toInt()}',
-                                        style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 11, fontWeight: FontWeight.w600),
-                                      ),
-                                    ],
-                                  ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                color: Colors.black.withOpacity(0.62),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.videocam_outlined, color: Colors.white.withOpacity(0.9), size: 14),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '${_controller.value.size.width.toInt()}x${_controller.value.size.height.toInt()}',
+                                      style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 11, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
                             // Duration & Source badge
                             ClipRRect(
                               borderRadius: BorderRadius.circular(14),
-                              child: BackdropFilter(
-                                filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  color: Colors.black.withOpacity(0.5),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        _formatDuration(_controller.value.duration),
-                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                color: Colors.black.withOpacity(0.62),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _formatDuration(_controller.value.duration),
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: ColorConstants.accent,
+                                        borderRadius: BorderRadius.circular(8),
                                       ),
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: ColorConstants.accent,
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: const Text(
-                                          'SOURCE',
-                                          style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                                        ),
-                                      )
-                                    ],
-                                  ),
+                                      child: const Text(
+                                        'SOURCE',
+                                        style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                                      ),
+                                    )
+                                  ],
                                 ),
                               ),
                             ),
@@ -283,12 +277,10 @@ class _VideoTrimmingScreenState extends State<VideoTrimmingScreen> with SingleTi
                           builder: (context, VideoPlayerValue value, child) {
                             return ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: BackdropFilter(
-                                filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                                  color: Colors.black.withOpacity(0.6),
-                                  child: Row(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                color: Colors.black.withOpacity(0.68),
+                                child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Container(
@@ -312,8 +304,7 @@ class _VideoTrimmingScreenState extends State<VideoTrimmingScreen> with SingleTi
                                     ],
                                   ),
                                 ),
-                              ),
-                            );
+                              );
                           },
                         ),
                       ),

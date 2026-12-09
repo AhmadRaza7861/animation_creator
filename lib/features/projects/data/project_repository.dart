@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/painting.dart';
@@ -79,26 +80,154 @@ class ProjectRepository {
   /// place. At every instant at least one complete copy exists on disk, and
   /// [_readFirstValidJsonSync] finds it. Never deletes the old file first.
   ///
-  /// jsonEncode + UTF-8 encoding of a large project (many frames/strokes,
-  /// base64 raster layers) takes seconds on low-end phones. Doing it on the UI
-  /// isolate caused "Input dispatching timed out" ANRs, so the encode and the
-  /// write run in a background isolate. Only if [json] can't be sent to an
-  /// isolate do we fall back to encoding here.
-  static Future<void> _atomicWriteJson(String dirPath, String name, Object json) async {
+  /// Passing a mutable `Map`/`List` project graph directly into `Isolate.run`
+  /// forced Dart VM `CopyMutableObjectGraph` / `SlowForwardMap` on the UI
+  /// thread, causing ANRs when saving large projects on background/pause.
+  /// Instead, we encode to UTF-8 incrementally with <=5 ms event-loop yields
+  /// (producing bytes identical to `utf8.encode(jsonEncode(json))`) and pass a
+  /// zero-copy [TransferableTypedData] handle to the background isolate so
+  /// synchronous disk write (`flush: true`) + renames happen off the UI thread
+  /// without copying any mutable object graph.
+  static final JsonUtf8Encoder _jsonUtf8Encoder = JsonUtf8Encoder();
+  static final Uint8List _kNullBytes = Uint8List.fromList(utf8.encode('null'));
+  static final Uint8List _kTrueBytes = Uint8List.fromList(utf8.encode('true'));
+  static final Uint8List _kFalseBytes = Uint8List.fromList(utf8.encode('false'));
+
+  static Future<Uint8List> _encodeJsonUtf8Yielding(
+    Object? root, {
+    Duration sliceBudget = const Duration(milliseconds: 5),
+  }) async {
+    if (root is! Map && root is! List) {
+      final dynamic encoded = _jsonUtf8Encoder.convert(root);
+      return encoded is Uint8List
+          ? encoded
+          : Uint8List.fromList(encoded as List<int>);
+    }
+
+    final BytesBuilder builder = BytesBuilder(copy: false);
+    final List<_JsonEncodeFrame> stack = <_JsonEncodeFrame>[];
+    final Stopwatch sliceTimer = Stopwatch()..start();
+    int opsSinceCheck = 0;
+
+    void pushOrWrite(Object? value) {
+      if (value is Map) {
+        builder.addByte(0x7B); // '{'
+        stack.add(_JsonEncodeFrame.map(value));
+      } else if (value is List) {
+        builder.addByte(0x5B); // '['
+        stack.add(_JsonEncodeFrame.list(value));
+      } else if (value == null) {
+        builder.add(_kNullBytes);
+      } else if (value is bool) {
+        builder.add(value ? _kTrueBytes : _kFalseBytes);
+      } else {
+        final dynamic encoded = _jsonUtf8Encoder.convert(value);
+        final Uint8List chunk = encoded is Uint8List
+            ? encoded
+            : Uint8List.fromList(encoded as List<int>);
+        builder.add(chunk);
+        if (chunk.length >= 8192) {
+          // Force immediate budget check after large base64/text blobs.
+          opsSinceCheck = 64;
+        }
+      }
+    }
+
+    pushOrWrite(root);
+
+    final int budgetMs = sliceBudget.inMilliseconds;
+    while (stack.isNotEmpty) {
+      final _JsonEncodeFrame frame = stack.last;
+      if (frame.isMap) {
+        final Iterator<MapEntry<dynamic, dynamic>> it = frame.entries!;
+        if (it.moveNext()) {
+          if (!frame.first) {
+            builder.addByte(0x2C); // ','
+          } else {
+            frame.first = false;
+          }
+          final MapEntry<dynamic, dynamic> entry = it.current;
+          if (entry.key is! String) {
+            throw JsonUnsupportedObjectError(entry.key);
+          }
+          builder.add(_jsonUtf8Encoder.convert(entry.key));
+          builder.addByte(0x3A); // ':'
+          pushOrWrite(entry.value);
+        } else {
+          builder.addByte(0x7D); // '}'
+          stack.removeLast();
+        }
+      } else {
+        final Iterator<dynamic> it = frame.elements!;
+        if (it.moveNext()) {
+          if (!frame.first) {
+            builder.addByte(0x2C); // ','
+          } else {
+            frame.first = false;
+          }
+          pushOrWrite(it.current);
+        } else {
+          builder.addByte(0x5D); // ']'
+          stack.removeLast();
+        }
+      }
+
+      if (++opsSinceCheck >= 64) {
+        opsSinceCheck = 0;
+        if (sliceTimer.elapsedMilliseconds >= budgetMs) {
+          await Future<void>.delayed(Duration.zero);
+          sliceTimer.reset();
+        }
+      }
+    }
+
+    return builder.takeBytes();
+  }
+
+  /// Exposed for regression testing of byte-identical yielding encoding.
+  @visibleForTesting
+  static Future<Uint8List> encodeJsonUtf8YieldingForTest(
+    Object? json, {
+    Duration sliceBudget = const Duration(milliseconds: 5),
+  }) =>
+      _encodeJsonUtf8Yielding(json, sliceBudget: sliceBudget);
+
+  static Future<void> _atomicWriteJson(
+    String dirPath,
+    String name,
+    Object json,
+  ) async {
+    final Uint8List bytes = await _encodeJsonUtf8Yielding(json);
     try {
-      await Isolate.run<void>(() => _atomicWriteJsonSync(dirPath, name, json));
+      final TransferableTypedData transferable =
+          TransferableTypedData.fromList(<Uint8List>[bytes]);
+      await Isolate.run<void>(
+        () => _atomicWriteTransferableBytesSync(dirPath, name, transferable),
+      );
     } on ArgumentError catch (e) {
-      // Unsendable object in the state graph — encode on this isolate instead.
       debugPrint('[ProjectRepository] Isolate write unavailable for $name: $e');
-      _atomicWriteJsonSync(dirPath, name, json);
+      _atomicWriteBytesSync(dirPath, name, bytes);
     }
   }
 
-  static void _atomicWriteJsonSync(String dirPath, String name, Object json) {
+  static void _atomicWriteTransferableBytesSync(
+    String dirPath,
+    String name,
+    TransferableTypedData transferable,
+  ) {
+    final Uint8List bytes = transferable.materialize().asUint8List();
+    _atomicWriteBytesSync(dirPath, name, bytes);
+  }
+
+  static void _atomicWriteBytesSync(
+    String dirPath,
+    String name,
+    Uint8List bytes,
+  ) {
     final File target = File('$dirPath/$name');
     final File tmp = File('$dirPath/$name.tmp');
     final File bak = File('$dirPath/$name.bak');
-    tmp.writeAsBytesSync(utf8.encode(jsonEncode(json)), flush: true);
+    tmp.writeAsBytesSync(bytes, flush: true);
     if (target.existsSync()) {
       target.renameSync(bak.path); // atomic; replaces any older .bak
     }
@@ -324,6 +453,8 @@ class ProjectRepository {
       final canvasesList = persistentState['canvases'] as List<dynamic>?;
       if (canvasesList != null) {
         final assetsDir = Directory('$dirPath/assets');
+        final Stopwatch assetScanTimer = Stopwatch()..start();
+        int itemsScanned = 0;
         for (final c in canvasesList) {
           if (c is Map) {
             final layersList = c['layers'] as List<dynamic>?;
@@ -352,6 +483,13 @@ class ProjectRepository {
                               item['imageUrl'] = destFile.path;
                             } catch (_) {}
                           }
+                        }
+                      }
+                      if (++itemsScanned >= 128) {
+                        itemsScanned = 0;
+                        if (assetScanTimer.elapsedMilliseconds >= 5) {
+                          await Future<void>.delayed(Duration.zero);
+                          assetScanTimer.reset();
                         }
                       }
                     }
@@ -455,4 +593,21 @@ class ProjectRepository {
       debugPrint('Error deleting project $projectId: $e');
     }
   }
+}
+
+class _JsonEncodeFrame {
+  _JsonEncodeFrame.map(Map<dynamic, dynamic> map)
+      : entries = map.entries.iterator,
+        elements = null,
+        isMap = true;
+
+  _JsonEncodeFrame.list(List<dynamic> list)
+      : elements = list.iterator,
+        entries = null,
+        isMap = false;
+
+  final bool isMap;
+  final Iterator<MapEntry<dynamic, dynamic>>? entries;
+  final Iterator<dynamic>? elements;
+  bool first = true;
 }

@@ -15,6 +15,7 @@ import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/analytics_service.dart';
 import '../../../../services/addHelper/ad_maniget.dart';
+import '../../../../services/addHelper/raster_idle.dart';
 import '../../data/project_repository.dart';
 import '../../../templates/domain/template_model.dart';
 import '../widgets/preview_pattern_painter.dart';
@@ -195,6 +196,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
+      await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
       final XFile? pickedFile = await _imagePicker.pickImage(
         source: source,
         maxWidth: 2560,
@@ -408,14 +410,25 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
           if (_backgroundImagePath != null) {
             try {
               final bytes = await File(_backgroundImagePath!).readAsBytes();
-              final codec = await ui.instantiateImageCodec(bytes);
-              final frame = await codec.getNextFrame();
-              paintImage(
-                canvas: canvas,
-                rect: Offset.zero & size,
-                image: frame.image,
-                fit: BoxFit.cover,
+              final codec = await ui.instantiateImageCodec(
+                bytes,
+                targetWidth: thumbW.toInt().clamp(1, 512),
               );
+              ui.FrameInfo? frame;
+              try {
+                frame = await codec.getNextFrame();
+                paintImage(
+                  canvas: canvas,
+                  rect: Offset.zero & size,
+                  image: frame.image,
+                  fit: BoxFit.cover,
+                );
+              } finally {
+                try {
+                  frame?.image.dispose();
+                } catch (_) {}
+                codec.dispose();
+              }
             } catch (_) {}
           }
 
@@ -425,9 +438,19 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
           }
 
           final picture = recorder.endRecording();
-          final img = await picture.toImage(thumbW.toInt(), thumbH.toInt());
-          final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
-          initialThumbnailBytes = byteData?.buffer.asUint8List();
+          ui.Image? img;
+          try {
+            img = await picture.toImage(thumbW.toInt(), thumbH.toInt());
+            final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+            initialThumbnailBytes = byteData?.buffer.asUint8List();
+          } finally {
+            try {
+              picture.dispose();
+            } catch (_) {}
+            try {
+              img?.dispose();
+            } catch (_) {}
+          }
         } catch (e) {
           debugPrint('Failed to generate initial background preset thumbnail: $e');
         }

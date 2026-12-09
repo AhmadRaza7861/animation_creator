@@ -23,6 +23,25 @@ class ImageCropScreen extends StatefulWidget {
     this.lockAspectRatio = true,
   });
 
+  /// Computes output export dimensions from [aspectRatio] (`width / height`),
+  /// targeting [baseWidth] (1920 px) while proportionally scaling both width
+  /// and height down when the longest edge exceeds [maxSide] (2048 px) so
+  /// tall portrait crops keep the entire framed picture without bottom clipping.
+  static Size computeCropExportSize(
+    double aspectRatio, {
+    double baseWidth = 1920.0,
+    double maxSide = 2048.0,
+  }) {
+    final double safeAspect = aspectRatio > 0 ? aspectRatio : 1.0;
+    final double rawWidth = baseWidth;
+    final double rawHeight = baseWidth / safeAspect;
+    final double longest = math.max(rawWidth, rawHeight);
+    final double scale = longest > maxSide ? (maxSide / longest) : 1.0;
+    final int outW = (rawWidth * scale).round().clamp(1, maxSide.round());
+    final int outH = (rawHeight * scale).round().clamp(1, maxSide.round());
+    return Size(outW.toDouble(), outH.toDouble());
+  }
+
   @override
   State<ImageCropScreen> createState() => _ImageCropScreenState();
 }
@@ -212,9 +231,11 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
     );
 
     try {
-      // Calculate export resolution matching target aspect ratio (high-resolution output)
-      const double targetWidth = 1920.0;
-      final double targetHeight = targetWidth / _aspectRatio;
+      // Calculate export resolution matching target aspect ratio while keeping
+      // both dimensions proportionally scaled within the 2048 px GPU texture cap.
+      final Size exportSize = ImageCropScreen.computeCropExportSize(_aspectRatio);
+      final double targetWidth = exportSize.width;
+      final double targetHeight = exportSize.height;
 
       final double outputScale = targetWidth / cropRect.width;
       final double baseScale = _calculateBaseScale(cropRect);
@@ -247,8 +268,22 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
       canvas.restore();
 
       final ui.Picture picture = recorder.endRecording();
-      final ui.Image croppedImg = await picture.toImage(targetWidth.round(), targetHeight.round());
-      final ByteData? byteData = await croppedImg.toByteData(format: ui.ImageByteFormat.png);
+      ui.Image? croppedImg;
+      final ByteData? byteData;
+      try {
+        croppedImg = await picture.toImage(
+          targetWidth.round(),
+          targetHeight.round(),
+        );
+        byteData = await croppedImg.toByteData(format: ui.ImageByteFormat.png);
+      } finally {
+        try {
+          picture.dispose();
+        } catch (_) {}
+        try {
+          croppedImg?.dispose();
+        } catch (_) {}
+      }
 
       if (byteData == null) {
         throw Exception('Failed to encode cropped image to PNG');

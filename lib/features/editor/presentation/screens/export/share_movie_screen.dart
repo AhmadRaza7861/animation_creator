@@ -8,6 +8,7 @@ import '../../../../../core/localization/app_localizations.dart';
 import '../../../../../core/services/analytics_service.dart';
 import '../../../../../core/services/rating_strategy_service.dart';
 import '../../../../../core/widgets/app_back_button.dart';
+import '../../../../../services/addHelper/raster_idle.dart';
 import '../../../services/movie_export_service.dart';
 import 'fullscreen_player_screen.dart';
 
@@ -198,24 +199,26 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
     }
   }
 
-  void _shareToPlatform(String platformName) {
+  Future<void> _shareToPlatform(String platformName) async {
     AnalyticsService.instance.logShareClicked(
       contentType: 'animation_video',
       format: platformName,
     );
-    Share.shareXFiles(
+    await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
+    await Share.shareXFiles(
       [XFile(widget.filePath)],
       text: '${widget.options.movieName} #Clipax #Animation',
       subject: widget.options.movieName,
     );
   }
 
-  void _shareGeneric() {
+  Future<void> _shareGeneric() async {
     AnalyticsService.instance.logShareClicked(
       contentType: 'animation_video',
       format: widget.options.format,
     );
-    Share.shareXFiles(
+    await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
+    await Share.shareXFiles(
       [XFile(widget.filePath)],
       text: widget.options.movieName,
       subject: widget.options.movieName,

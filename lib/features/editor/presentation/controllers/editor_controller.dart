@@ -843,16 +843,24 @@ class EditorController extends ChangeNotifier {
     }
     final Uint8List bytes = await file.readAsBytes();
     final ui.Codec codec = await ui.instantiateImageCodec(bytes);
-    final ui.FrameInfo fi = await codec.getNextFrame();
-    return fi.image;
+    try {
+      final ui.FrameInfo fi = await codec.getNextFrame();
+      return fi.image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   Future<ui.Image> _getAssetImage(String assetPath) async {
     final ByteData data = await rootBundle.load(assetPath);
     final Uint8List bytes = data.buffer.asUint8List();
     final ui.Codec codec = await ui.instantiateImageCodec(bytes);
-    final ui.FrameInfo fi = await codec.getNextFrame();
-    return fi.image;
+    try {
+      final ui.FrameInfo fi = await codec.getNextFrame();
+      return fi.image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   void _onDrawConfigChanged() {
@@ -1315,6 +1323,7 @@ class EditorController extends ChangeNotifier {
     bool immediate = false,
     bool stampStickers = false,
     bool force = false,
+    bool allowThumbnail = true,
   }) async {
     _autoSaveTimer?.cancel();
     _autoSaveTimer = null;
@@ -1338,7 +1347,7 @@ class EditorController extends ChangeNotifier {
     }
     if (!force &&
         !_isDirty &&
-        !(immediate && _needsThumbnailUpdate) &&
+        !(immediate && allowThumbnail && _needsThumbnailUpdate) &&
         !willStamp &&
         !_hasPendingSave &&
         !_isSaving &&
@@ -1371,8 +1380,8 @@ class EditorController extends ChangeNotifier {
         _hasPendingStampSave = false;
         await _performSave(
           stampStickers: stamp,
-          generateThumbnail:
-              isManualOrImmediate || _projectId == null || !_hasThumbnailOnDisk,
+          generateThumbnail: allowThumbnail &&
+              (isManualOrImmediate || _projectId == null || !_hasThumbnailOnDisk),
         );
         // Repeat only if edits/stamping happened while saving. Bursts of
         // lifecycle saves (inactive → hidden → paused) otherwise each forced
@@ -1422,7 +1431,7 @@ class EditorController extends ChangeNotifier {
       'templateExtension': _templateExtension,
       'templateMode': _templateMode,
       'templateFrameCount': _templateFrameCount,
-      'templateFrameAssets': _templateFrameAssets,
+      'templateFrameAssets': List<String>.of(_templateFrameAssets),
       'enableStickers': _enableStickers,
       'userToggledStickers': _userToggledStickers,
       'isOnionEnabled': _isOnionEnabled,
@@ -1968,8 +1977,26 @@ class EditorController extends ChangeNotifier {
   final Set<int> _thumbnailLru = <int>{};
   static const int _maxCachedThumbnails = 32;
   int _activeThumbnailJobs = 0;
-  static const int _maxConcurrentThumbnailJobs = 2;
+  static const int _maxConcurrentThumbnailJobs = 1;
   Timer? _thumbnailNotifyDebounce;
+  bool _isLifecyclePaused = false;
+
+  /// Pauses background GPU bakes and lazy timeline thumbnail jobs when the
+  /// host Activity becomes inactive or backgrounded, preventing `1.raster`
+  /// contention during Android `SurfaceDestroyed`.
+  void setLifecyclePaused(bool paused) {
+    if (_isLifecyclePaused == paused) return;
+    _isLifecyclePaused = paused;
+    if (paused) {
+      _thumbnailNotifyDebounce?.cancel();
+      _thumbnailNotifyDebounce = null;
+    } else {
+      _processThumbnailQueue();
+    }
+    for (final DrawingController c in _canvases) {
+      c.setLifecyclePaused(paused);
+    }
+  }
 
   @visibleForTesting
   void recordThumbnailUsageForTesting(int index, ui.Image image) =>
@@ -2015,24 +2042,27 @@ class EditorController extends ChangeNotifier {
   }
 
   void _scheduleThumbnailNotification() {
-    if (_isDisposed) return;
+    if (_isDisposed || _isLifecyclePaused) return;
     if (_thumbnailNotifyDebounce?.isActive ?? false) return;
     _thumbnailNotifyDebounce = Timer(const Duration(milliseconds: 200), () {
-      if (!_isDisposed) {
+      if (!_isDisposed && !_isLifecyclePaused) {
         notifyListeners();
       }
     });
   }
 
   void _processThumbnailQueue() {
-    if (_isDisposed) return;
+    if (_isDisposed || _isLifecyclePaused) return;
     while (_activeThumbnailJobs < _maxConcurrentThumbnailJobs &&
         _thumbnailQueue.isNotEmpty) {
       final nextIndex = _thumbnailQueue.removeAt(0);
       _activeThumbnailJobs++;
       _loadThumbnailAsync(nextIndex).whenComplete(() {
         _activeThumbnailJobs--;
-        _processThumbnailQueue();
+        if (_isDisposed || _isLifecyclePaused) return;
+        Future<void>.delayed(const Duration(milliseconds: 16), () {
+          _processThumbnailQueue();
+        });
       });
     }
   }
