@@ -6,6 +6,7 @@ import 'package:purchases_flutter/purchases_flutter.dart';
 import '../../../../core/services/analytics_service.dart';
 import '../../data/premium_cache_service.dart';
 import '../../data/revenuecat_service.dart';
+import '../../data/store_region_service.dart';
 import '../../domain/premium_state.dart';
 
 /// Separate Riverpod provider managing Clipax Pro subscriptions via RevenueCat.
@@ -62,6 +63,12 @@ class PremiumNotifier extends Notifier<PremiumState> {
       }
 
       state = state.copyWith(isConfigured: true);
+
+      // Keep the saved App Store country current (used to decide the
+      // Russian-user unlock flow). Runs in the background, never blocks.
+      unawaited(
+        StoreRegionService.instance.refresh(_service, assumeConfigured: true),
+      );
 
       _customerInfoListener ??= _onCustomerInfoUpdated;
       _service.addCustomerInfoUpdateListener(_customerInfoListener!);
@@ -172,11 +179,17 @@ class PremiumNotifier extends Notifier<PremiumState> {
             (annual.isNotEmpty ? annual.first : sorted.first).identifier;
       }
 
+      // Check trial eligibility before showing plans so the trial badge and
+      // "Start Free Trial" never flicker in or out after the screen appears.
+      final eligibility = await _fetchTrialEligibility(sorted);
+      if (_isDisposed) return;
+
       state = state.copyWith(
         packages: sorted,
         selectedPackageId: nextSelected,
         isLoadingOfferings: false,
         offeringsError: sorted.isEmpty ? 'no_packages' : null,
+        introEligibility: eligibility,
       );
     } catch (e, stack) {
       debugPrint('[PremiumNotifier] loadOfferings error: $e\n$stack');
@@ -186,6 +199,36 @@ class PremiumNotifier extends Notifier<PremiumState> {
         offeringsError: e.toString(),
       );
     }
+  }
+
+  /// Looks up App Store trial eligibility for every product that has a free
+  /// intro offer. Times out to "unknown" (no trial shown) so a slow store
+  /// can never keep the plans from appearing.
+  Future<Map<String, IntroEligibilityStatus>> _fetchTrialEligibility(
+    List<Package> packages,
+  ) async {
+    final ids = <String>{
+      for (final p in packages)
+        if (p.storeProduct.introductoryPrice != null) p.storeProduct.identifier,
+    }.toList();
+    if (ids.isEmpty) return const {};
+    try {
+      return await _service
+          .checkTrialEligibility(ids)
+          .timeout(const Duration(seconds: 4));
+    } catch (e) {
+      debugPrint('[PremiumNotifier] trial eligibility unavailable: $e');
+      return const {};
+    }
+  }
+
+  /// Re-checks trial eligibility for the loaded plans (e.g. after a restore
+  /// reveals that this Apple ID already used its trial).
+  Future<void> refreshTrialEligibility() async {
+    if (_isDisposed || state.packages.isEmpty) return;
+    final eligibility = await _fetchTrialEligibility(state.packages);
+    if (_isDisposed) return;
+    state = state.copyWith(introEligibility: eligibility);
   }
 
   void selectPackage(String packageId) {
@@ -212,6 +255,8 @@ class PremiumNotifier extends Notifier<PremiumState> {
       await _applyCustomerInfo(info);
 
       final bool active = _service.hasActiveProEntitlement(info);
+      final bool startedTrial =
+          active && state.activeEntitlement?.periodType == PeriodType.trial;
       if (active) {
         unawaited(
           AnalyticsService.instance.logEvent(
@@ -221,6 +266,7 @@ class PremiumNotifier extends Notifier<PremiumState> {
               'package_id': pkg.identifier,
               'price': pkg.storeProduct.price,
               'currency': pkg.storeProduct.currencyCode,
+              'is_trial': startedTrial ? 1 : 0,
             },
           ),
         );
@@ -229,6 +275,7 @@ class PremiumNotifier extends Notifier<PremiumState> {
       return PurchaseOutcome(
         status: active ? PurchaseOutcomeStatus.success : PurchaseOutcomeStatus.pending,
         isPro: active,
+        startedTrial: startedTrial,
       );
     } on PurchasesError catch (e) {
       return _mapErrorCode(e.code, fallbackMessage: e.message);
@@ -277,6 +324,10 @@ class PremiumNotifier extends Notifier<PremiumState> {
       await _applyCustomerInfo(info);
 
       final bool active = _service.hasActiveProEntitlement(info);
+      if (!active) {
+        // Restored history may show the trial was already used.
+        await refreshTrialEligibility();
+      }
       unawaited(
         AnalyticsService.instance.logEvent(
           name: 'pro_restore_attempt',

@@ -10,6 +10,8 @@ import '../../../../core/constants/app_assets.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../controllers/editor_controller.dart';
+import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/presentation/widgets/pro_unlock_sheet.dart';
 import '../../../projects/presentation/widgets/preview_pattern_painter.dart';
 import '../../../../core/widgets/safe_thumbnail_widget.dart';
 import 'fast_scroll_counter_overlay.dart';
@@ -1354,15 +1356,26 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    context.tr('autoBetween'),
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: isOnlyFrame
-                                          ? const Color(0xFF94A3B8)
-                                          : const Color(0xFF0F172A),
-                                    ),
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          context.tr('autoBetween'),
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: isOnlyFrame
+                                                ? const Color(0xFF94A3B8)
+                                                : const Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                      ),
+                                      if (ProFeatureGate.isAutoBetweenLocked) ...[
+                                        const SizedBox(width: 6),
+                                        const ProLockBadge(),
+                                      ],
+                                    ],
                                   ),
                                   const SizedBox(height: 1),
                                   Text(

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/presentation/providers/premium_provider.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -348,6 +350,12 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                     label: context.tr('autoBetween'),
                     icon: Icons.auto_awesome_motion_rounded,
                     isSelected: false,
+                    // Rebuild when Pro status changes; lock dot for free iOS.
+                    showProLock: ref.watch(
+                          premiumProvider.select((s) => s.isPro),
+                        ) ==
+                            false &&
+                        ProFeatureGate.isAutoBetweenLocked,
                     onTap: () {
                       AutoBetweenSheet.show(
                         context,
@@ -496,6 +504,7 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
     String? svgAsset,
     required VoidCallback onTap,
     bool isSelected = false,
+    bool showProLock = false,
   }) {
     final Color displayColor = isSelected
         ? ColorConstants.accent
@@ -531,7 +540,33 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                 colorFilter: ColorFilter.mode(displayColor, BlendMode.srcIn),
               )
             else if (icon != null)
-              Icon(icon, color: displayColor, size: 22),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, color: displayColor, size: 22),
+                  if (showProLock)
+                    Positioned(
+                      right: -6,
+                      top: -4,
+                      child: Container(
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFFFFB038), Color(0xFFFF5E28)],
+                          ),
+                          border: Border.all(color: Colors.white, width: 1.5),
+                        ),
+                        child: const Icon(
+                          Icons.lock_rounded,
+                          size: 8,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             const SizedBox(height: 3),
             Text(
               label,

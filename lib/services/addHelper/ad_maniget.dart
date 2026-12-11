@@ -422,6 +422,72 @@ class AdManager {
     _rewardedAd = null;
   }
 
+  /// Loads (if needed) and shows a rewarded ad, then reports what happened.
+  /// Never hangs: loading is capped by [loadTimeout], and every ad callback
+  /// path completes the result exactly once.
+  ///
+  /// - [RewardedUnlockResult.earned]: the user watched it to the end.
+  /// - [RewardedUnlockResult.skipped]: the user closed it early.
+  /// - [RewardedUnlockResult.unavailable]: ads are off, no ad could be
+  ///   loaded (no fill / offline) or it failed to show. Callers should not
+  ///   punish the user for this.
+  static Future<RewardedUnlockResult> showRewardedForUnlock({
+    Duration loadTimeout = const Duration(seconds: 10),
+  }) async {
+    if (!AdManager.shouldShowAds) return RewardedUnlockResult.unavailable;
+
+    if (_useYandex) {
+      final bool? yandex =
+          await YandexAdManager.showRewardedForUnlock(loadTimeout: loadTimeout);
+      return switch (yandex) {
+        true => RewardedUnlockResult.earned,
+        false => RewardedUnlockResult.skipped,
+        null => RewardedUnlockResult.unavailable,
+      };
+    }
+
+    if (_rewardedAd == null) {
+      final Completer<bool> loaded = Completer<bool>();
+      createRewardedAd(
+        onAdLoaded: (_) {
+          if (!loaded.isCompleted) loaded.complete(true);
+        },
+        onAdFailedToLoad: (_) {
+          if (!loaded.isCompleted) loaded.complete(false);
+        },
+      );
+      final bool ok =
+          await loaded.future.timeout(loadTimeout, onTimeout: () => false);
+      if (!ok || _rewardedAd == null) return RewardedUnlockResult.unavailable;
+    }
+
+    final Completer<RewardedUnlockResult> done =
+        Completer<RewardedUnlockResult>();
+    bool earned = false;
+    showRewardedAd(
+      onUserEarnedReward: (_) => earned = true,
+      onAdDismissed: () {
+        // The reward callback can arrive just after dismissal on some SDK
+        // versions: give it a moment before deciding.
+        Future<void>.delayed(const Duration(milliseconds: 300), () {
+          if (!done.isCompleted) {
+            done.complete(
+              earned
+                  ? RewardedUnlockResult.earned
+                  : RewardedUnlockResult.skipped,
+            );
+          }
+        });
+      },
+      onAdFailed: (_) {
+        if (!done.isCompleted) {
+          done.complete(RewardedUnlockResult.unavailable);
+        }
+      },
+    );
+    return done.future;
+  }
+
   //   Rewarded Interstitial ad
   // Rewarded Interstitial ad
 
@@ -1159,3 +1225,6 @@ class _BannerAdWidgetState extends State<BannerAdWidget> {
     }
   }
 }
+
+/// Outcome of [AdManager.showRewardedForUnlock].
+enum RewardedUnlockResult { earned, skipped, unavailable }

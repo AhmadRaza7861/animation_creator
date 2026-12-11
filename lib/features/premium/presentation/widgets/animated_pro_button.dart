@@ -1,12 +1,17 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
 
-/// Eye-catching animated Pro pill button for Home and studio headers.
-/// Displays an orbiting molten-gold border glow, drifting starlight sparks,
-/// and a sweeping light sheen when free; transitions into a sleek Pro Active
-/// badge once unlocked.
+/// Pro button for the Home header, styled like the header's other buttons
+/// (same height and 14 px corners as Settings) in the app's orange brand
+/// colours.
+///
+/// Free users: orange gradient (same as the Home banner and the "ax" of the
+/// logo) with a white crown, a soft glow and a light sheen every few seconds.
+/// Pro users: calm white button with an orange crown, like Settings, and no
+/// animation at all.
 class AnimatedProButton extends StatefulWidget {
   final bool isPro;
   final VoidCallback onTap;
@@ -23,23 +28,21 @@ class AnimatedProButton extends StatefulWidget {
 
 class _AnimatedProButtonState extends State<AnimatedProButton>
     with TickerProviderStateMixin {
-  late final AnimationController _orbitController;
-  late final AnimationController _pulseController;
+  static const Color _orangeLight = Color(0xFFFFB038);
+  static const Color _orangeDeep = Color(0xFFFF5E28);
+
+  late final AnimationController _loopController;
   late final AnimationController _pressController;
   late final Animation<double> _pressScale;
 
   @override
   void initState() {
     super.initState();
-    _orbitController = AnimationController(
+    _loopController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2800),
-    )..repeat();
-
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
+      duration: const Duration(milliseconds: 3200),
+    );
+    _syncLoop();
 
     _pressController = AnimationController(
       vsync: this,
@@ -51,9 +54,23 @@ class _AnimatedProButtonState extends State<AnimatedProButton>
   }
 
   @override
+  void didUpdateWidget(covariant AnimatedProButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPro != widget.isPro) _syncLoop();
+  }
+
+  /// Animate only while it invites an upgrade; Pro users get a still button.
+  void _syncLoop() {
+    if (widget.isPro) {
+      _loopController.stop();
+    } else if (!_loopController.isAnimating) {
+      _loopController.repeat();
+    }
+  }
+
+  @override
   void dispose() {
-    _orbitController.dispose();
-    _pulseController.dispose();
+    _loopController.dispose();
     _pressController.dispose();
     super.dispose();
   }
@@ -62,76 +79,73 @@ class _AnimatedProButtonState extends State<AnimatedProButton>
   Widget build(BuildContext context) {
     final String label = context.tr('proBadgeLabel');
 
-    return GestureDetector(
-      onTapDown: (_) => _pressController.forward(),
-      onTapUp: (_) {
-        _pressController.reverse();
-        HapticFeedback.lightImpact();
-        widget.onTap();
-      },
-      onTapCancel: () => _pressController.reverse(),
-      child: ScaleTransition(
-        scale: _pressScale,
-        child: AnimatedBuilder(
-          animation: Listenable.merge([_orbitController, _pulseController]),
-          builder: (context, _) {
-            if (widget.isPro) {
-              return _buildActiveProPill(label);
-            }
-            return _buildUpgradePill(label);
-          },
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTapDown: (_) => _pressController.forward(),
+        onTapUp: (_) {
+          _pressController.reverse();
+          HapticFeedback.lightImpact();
+          widget.onTap();
+        },
+        onTapCancel: () => _pressController.reverse(),
+        child: ScaleTransition(
+          scale: _pressScale,
+          child: widget.isPro
+              ? _buildActivePill(label)
+              : AnimatedBuilder(
+                  animation: _loopController,
+                  builder: (context, _) => _buildUpgradePill(label),
+                ),
         ),
       ),
     );
   }
 
-  Widget _buildActiveProPill(String label) {
+  /// Pro active: matches the white Settings button, orange crown.
+  Widget _buildActivePill(String label) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: const Color(0xFFFBBF24).withValues(alpha: 0.7),
+          color: ColorConstants.primary.withValues(alpha: 0.35),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(
-            Icons.workspace_premium_rounded,
-            color: Color(0xFFFBBF24),
-            size: 16,
+          ShaderMask(
+            shaderCallback: (bounds) => const LinearGradient(
+              colors: [_orangeLight, ColorConstants.primary, _orangeDeep],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ).createShader(bounds),
+            child: const Icon(
+              Icons.workspace_premium_rounded,
+              color: Colors.white,
+              size: 16,
+            ),
           ),
           const SizedBox(width: 5),
           Text(
             label,
             style: const TextStyle(
-              color: Colors.white,
+              color: ColorConstants.darkText,
               fontSize: 12,
               fontWeight: FontWeight.w900,
               letterSpacing: 0.8,
-            ),
-          ),
-          const SizedBox(width: 4),
-          Container(
-            width: 6,
-            height: 6,
-            decoration: const BoxDecoration(
-              color: Color(0xFF10B981),
-              shape: BoxShape.circle,
             ),
           ),
         ],
@@ -139,67 +153,45 @@ class _AnimatedProButtonState extends State<AnimatedProButton>
     );
   }
 
+  /// Upgrade: orange brand gradient with a gentle glow and sheen.
   Widget _buildUpgradePill(String label) {
-    final double orbit = _orbitController.value;
-    final double pulse = _pulseController.value;
-    final double crownTilt = math.sin(orbit * 2 * math.pi) * 0.08;
-    final double crownScale = 1.0 + 0.08 * pulse;
+    final double t = _loopController.value;
+    // Smooth 0..1..0 breathing derived from the same loop (no 2nd ticker).
+    final double pulse = 0.5 - 0.5 * math.cos(t * 2 * math.pi);
 
     return Container(
-      padding: const EdgeInsets.all(1.8),
+      height: 34,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: SweepGradient(
-          center: Alignment.center,
-          transform: GradientRotation(orbit * 2 * math.pi),
-          colors: const [
-            Color(0xFFFFB038),
-            Color(0xFFFF5E28),
-            Color(0xFFEC4899),
-            Color(0xFF8B5CF6),
-            Color(0xFFFFB038),
-          ],
+        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(
+          colors: [_orangeLight, ColorConstants.primary, _orangeDeep],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFFFF6B00).withValues(alpha: 0.24 + 0.18 * pulse),
-            blurRadius: 14 + 4 * pulse,
-            spreadRadius: 0.5,
+            color: ColorConstants.primary.withValues(alpha: 0.22 + 0.14 * pulse),
+            blurRadius: 9 + 3 * pulse,
             offset: const Offset(0, 3),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         child: Stack(
           alignment: Alignment.center,
           children: [
-            // Core obsidian-to-amber luxury fill
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color(0xFF1A1026),
-                    Color(0xFF2B1328),
-                    Color(0xFF451914),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Transform.rotate(
-                    angle: crownTilt,
-                    child: Transform.scale(
-                      scale: crownScale,
-                      child: const Icon(
-                        Icons.workspace_premium_rounded,
-                        color: Color(0xFFFBBF24),
-                        size: 16,
-                      ),
+                  Transform.scale(
+                    scale: 1.0 + 0.07 * pulse,
+                    child: const Icon(
+                      Icons.workspace_premium_rounded,
+                      color: Colors.white,
+                      size: 16,
                     ),
                   ),
                   const SizedBox(width: 5),
@@ -207,21 +199,17 @@ class _AnimatedProButtonState extends State<AnimatedProButton>
                     label,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w900,
-                      letterSpacing: 0.9,
+                      letterSpacing: 0.8,
                     ),
                   ),
                 ],
               ),
             ),
-
-            // Diagonal glass light sweep across pill
             Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _PillSheenPainter(progress: orbit),
-                ),
+                child: CustomPaint(painter: _PillSheenPainter(progress: t)),
               ),
             ),
           ],
@@ -237,21 +225,20 @@ class _PillSheenPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Sweeps swiftly across the pill during the first 45% of each cycle
-    if (progress > 0.55) return;
-    final double t = progress / 0.55;
+    // One quick sweep in the first 40% of each loop, then rest.
+    if (progress > 0.4) return;
+    final double t = progress / 0.4;
     final double x = -size.width * 0.6 + (size.width * 2.2) * t;
 
-    final Rect band = Rect.fromLTWH(x, -size.height, size.width * 0.45, size.height * 3);
+    final Rect band =
+        Rect.fromLTWH(x, -size.height, size.width * 0.4, size.height * 3);
     final Paint sheenPaint = Paint()
       ..shader = LinearGradient(
         colors: [
           Colors.white.withValues(alpha: 0.0),
-          Colors.white.withValues(alpha: 0.30),
+          Colors.white.withValues(alpha: 0.38),
           Colors.white.withValues(alpha: 0.0),
         ],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
       ).createShader(band);
 
     canvas.save();
@@ -260,12 +247,6 @@ class _PillSheenPainter extends CustomPainter {
     canvas.translate(-size.width / 2, -size.height / 2);
     canvas.drawRect(band, sheenPaint);
     canvas.restore();
-
-    // Subtle floating twinkle star
-    final double starAlpha = math.sin(t * math.pi).clamp(0.0, 1.0);
-    final Paint starPaint = Paint()
-      ..color = const Color(0xFFFDE68A).withValues(alpha: starAlpha * 0.9);
-    canvas.drawCircle(Offset(size.width - 10, 6), 1.4, starPaint);
   }
 
   @override

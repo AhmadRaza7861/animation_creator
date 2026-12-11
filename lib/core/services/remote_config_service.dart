@@ -22,6 +22,14 @@ class RemoteConfigService {
   /// When true, Yandex ads are shown instead of AdMob (Russian users).
   static const String keyIsRussian = 'is_russian';
 
+  /// iOS only: locks Medium/Master tutorials for free users (Pro or a
+  /// rewarded ad unlocks them). Set false in Firebase to unlock everything.
+  static const String keyTutorialLockEnabled = 'tutorial_lock_enabled';
+
+  /// iOS only: Auto Between "Generate" needs Pro (or one rewarded ad per
+  /// use) for free users. Set false in Firebase to make it free again.
+  static const String keyAutoBetweenLockEnabled = 'auto_between_lock_enabled';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -35,6 +43,8 @@ class RemoteConfigService {
   bool? _testIsShowAdOnImport;
   bool? _testIsShowAplyBrushAd;
   bool? _testIsRussian;
+  bool? _testTutorialLockEnabled;
+  bool? _testAutoBetweenLockEnabled;
 
   @visibleForTesting
   void setTestValues({
@@ -48,6 +58,8 @@ class RemoteConfigService {
     bool? isShowAdOnImport,
     bool? isShowAplyBrushAd,
     bool? isRussian,
+    bool? tutorialLockEnabled,
+    bool? autoBetweenLockEnabled,
   }) {
     _testIsShowAds = isShowAds;
     _testIsShowOpenAppAd = isShowOpenAppAd;
@@ -59,6 +71,8 @@ class RemoteConfigService {
     _testIsShowAdOnImport = isShowAdOnImport;
     _testIsShowAplyBrushAd = isShowAplyBrushAd;
     _testIsRussian = isRussian;
+    _testTutorialLockEnabled = tutorialLockEnabled;
+    _testAutoBetweenLockEnabled = autoBetweenLockEnabled;
   }
 
   @visibleForTesting
@@ -73,6 +87,8 @@ class RemoteConfigService {
     _testIsShowAdOnImport = null;
     _testIsShowAplyBrushAd = null;
     _testIsRussian = null;
+    _testTutorialLockEnabled = null;
+    _testAutoBetweenLockEnabled = null;
   }
 
   FirebaseRemoteConfig? get _rc {
@@ -122,6 +138,8 @@ class RemoteConfigService {
           keyIsShowAplyBrushAd: true,
           // Default to AdMob if Remote Config can't be fetched.
           keyIsRussian: false,
+          keyTutorialLockEnabled: true,
+          keyAutoBetweenLockEnabled: true,
         });
         _defaultsApplied = true;
       }
@@ -149,6 +167,24 @@ class RemoteConfigService {
     } catch (e) {
       debugPrint('[RemoteConfig] fetchAndActivate error: $e');
     }
+  }
+
+  /// iOS tutorial lock switch. Defaults to ON when Firebase is unavailable,
+  /// so the lock only turns off when Remote Config explicitly says false.
+  bool get isTutorialLockEnabled {
+    if (_testTutorialLockEnabled != null) return _testTutorialLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyTutorialLockEnabled);
+  }
+
+  /// iOS Auto Between lock switch. Defaults to ON when Firebase is
+  /// unavailable; turns off only when Remote Config explicitly says false.
+  bool get isAutoBetweenLockEnabled {
+    if (_testAutoBetweenLockEnabled != null) return _testAutoBetweenLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyAutoBetweenLockEnabled);
   }
 
   /// Controls whether ads are shown anywhere in the app.

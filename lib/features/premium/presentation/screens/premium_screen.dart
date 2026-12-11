@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:purchases_flutter/purchases_flutter.dart';
@@ -112,15 +113,23 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
 
   Future<void> _handleSubscribe() async {
     HapticFeedback.mediumImpact();
-    final outcome =
-        await ref.read(premiumProvider.notifier).purchaseSelectedPackage();
+    final outcome = await ref
+        .read(premiumProvider.notifier)
+        .purchaseSelectedPackage();
     if (!mounted) return;
 
     switch (outcome.status) {
       case PurchaseOutcomeStatus.success:
         setState(() => _justUnlocked = true);
         HapticFeedback.heavyImpact();
-        _showToastBanner(context.tr('proWelcomeMessage'), isSuccess: true);
+        _showToastBanner(
+          context.tr(
+            outcome.startedTrial
+                ? 'proTrialStartedMessage'
+                : 'proWelcomeMessage',
+          ),
+          isSuccess: true,
+        );
         await Future<void>.delayed(const Duration(milliseconds: 1150));
         if (mounted) {
           Navigator.of(context).pop();
@@ -187,16 +196,16 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
       }
     }
     if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()));
   }
 
   Future<void> _openTerms() async {
     if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const TermsOfServiceScreen()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const TermsOfServiceScreen()));
   }
 
   Future<void> _openManageSubscriptions() async {
@@ -215,9 +224,12 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
       ..showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          backgroundColor:
-              isSuccess ? const Color(0xFF059669) : const Color(0xFF1E293B),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          backgroundColor: isSuccess
+              ? const Color(0xFF059669)
+              : const Color(0xFF1E293B),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           content: Text(
             message,
             style: const TextStyle(
@@ -241,11 +253,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
-              colors: [
-                Color(0xFF0B0F1A),
-                Color(0xFF14182B),
-                Color(0xFF1D1128),
-              ],
+              colors: [Color(0xFF0B0F1A), Color(0xFF14182B), Color(0xFF1D1128)],
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
             ),
@@ -253,50 +261,19 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
           child: SafeArea(
             child: Column(
               children: [
-                // Top bar: Studio badge + Close button
+                // Top bar: Close button only
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(20, 4, 12, 0),
                   child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: const Color(0xFFFFB038).withValues(alpha: 0.35),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 13,
-                              color: Color(0xFFFBBF24),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              context.tr('proStudioTag'),
-                              style: const TextStyle(
-                                color: Color(0xFFFDE68A),
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.9,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Spacer(),
                       IconButton(
                         onPressed: state.isBusy
                             ? null
                             : () => Navigator.of(context).maybePop(),
-                        tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).closeButtonTooltip,
                         icon: Container(
                           width: 34,
                           height: 34,
@@ -318,110 +295,99 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
                   ),
                 ),
 
-                // Main Scrollable Body
+                // Main body: fits the whole paywall on one screen. The hero
+                // takes only the space left over (and hides when there is
+                // too little); it scrolls only if even that cannot fit
+                // (tiny phones or very large accessibility text).
                 Expanded(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Column(
-                      children: [
-                        // 1. Live Motion Hero Stage
-                        PremiumHeroStage(
-                          isCelebrating: _justUnlocked || state.isPro,
-                        ),
-
-                        // 2. Bold Headline & Subtitle
-                        _staggered(
-                          0,
-                          Column(
+                  child: CustomScrollView(
+                    physics: const ClampingScrollPhysics(),
+                    slivers: [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Column(
                             children: [
-                              ShaderMask(
-                                shaderCallback: (bounds) {
-                                  return const LinearGradient(
-                                    colors: [
-                                      Colors.white,
-                                      Color(0xFFFDE68A),
-                                      Color(0xFFFF9318),
-                                    ],
-                                  ).createShader(bounds);
-                                },
-                                child: Text(
-                                  state.isPro
-                                      ? context.tr('proActiveTitle')
-                                      : context.tr('proScreenTitle'),
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 27,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: -0.6,
-                                    height: 1.15,
-                                  ),
+                              // 1. Live Motion Hero Stage (flexible height)
+                              Expanded(
+                                child: _FlexibleHero(
+                                  isCelebrating: _justUnlocked || state.isPro,
                                 ),
+                              ),
+
+                              // 2. Bold Headline & Subtitle
+                              _staggered(
+                                0,
+                                Column(
+                                  children: [
+                                    ShaderMask(
+                                      shaderCallback: (bounds) {
+                                        return const LinearGradient(
+                                          colors: [
+                                            Colors.white,
+                                            Color(0xFFFDE68A),
+                                            Color(0xFFFF9318),
+                                          ],
+                                        ).createShader(bounds);
+                                      },
+                                      child: Text(
+                                        state.isPro
+                                            ? context.tr('proActiveTitle')
+                                            : context.tr('proScreenTitle'),
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: -0.6,
+                                          height: 1.15,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      state.isPro
+                                          ? context.tr('proActiveSubtitle')
+                                          : context.tr('proScreenSubtitle'),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.76,
+                                        ),
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+
+                              // 3. Benefits 2x2 Glass Grid
+                              _staggered(1, _buildBenefitsGrid()),
+                              const SizedBox(height: 18),
+
+                              // 4. Subscription Plans or Active Status
+                              _staggered(
+                                2,
+                                state.isPro
+                                    ? _buildActiveProCard(state)
+                                    : _buildPlansSection(state),
                               ),
                               const SizedBox(height: 8),
-                              Text(
-                                state.isPro
-                                    ? context.tr('proActiveSubtitle')
-                                    : context.tr('proScreenSubtitle'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.76),
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.35,
-                                ),
-                              ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 18),
-
-                        // 3. Benefits 2x2 Glass Grid
-                        _staggered(1, _buildBenefitsGrid()),
-                        const SizedBox(height: 20),
-
-                        // 4. Subscription Plans or Active Status
-                        _staggered(
-                          2,
-                          state.isPro
-                              ? _buildActiveProCard()
-                              : _buildPlansSection(state),
-                        ),
-                        const SizedBox(height: 18),
-
-                        // 5. Animated CTA Button + Auto-Renewal Notice
-                        if (!state.isPro)
-                          _staggered(
-                            3,
-                            Column(
-                              children: [
-                                _BeastCtaButton(
-                                  shimmer: _shimmerController,
-                                  label: _ctaLabel(context, selectedPkg),
-                                  isLoading: state.isPurchasing,
-                                  isEnabled:
-                                      selectedPkg != null && !state.isBusy,
-                                  onTap: _handleSubscribe,
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  _billingDisclosure(context, selectedPkg),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.54),
-                                    fontSize: 11.5,
-                                    height: 1.35,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        const SizedBox(height: 16),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
+
+                // 5. Sticky CTA: always visible, whatever the screen height.
+                if (!state.isPro)
+                  _staggered(3, _buildCtaArea(state, selectedPkg)),
 
                 // App Store Required Footer: Terms | Restore | Privacy
                 _buildLegalFooter(state),
@@ -479,7 +445,91 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
     );
   }
 
-  Widget _buildActiveProCard() {
+  Widget _buildCtaArea(PremiumState state, Package? selectedPkg) {
+    final IntroductoryPrice? trial = state.freeTrialFor(selectedPkg);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: Colors.white.withValues(alpha: 0.07)),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _BeastCtaButton(
+            shimmer: _shimmerController,
+            label: _ctaLabel(context, state, selectedPkg),
+            isLoading: state.isPurchasing,
+            isEnabled: selectedPkg != null && !state.isBusy,
+            onTap: _handleSubscribe,
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            child: trial == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 9),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.check_circle_rounded,
+                          size: 15,
+                          color: Color(0xFF34D399),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            context.tr('proNoPaymentNow'),
+                            style: const TextStyle(
+                              color: Color(0xFF6EE7B7),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            _billingDisclosure(context, state, selectedPkg),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.54),
+              fontSize: 11.5,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Active-plan details: trial end, renewal or expiry date. Lifetime and
+  /// unknown dates show nothing extra.
+  String? _activePlanStatus(PremiumState state) {
+    final EntitlementInfo? ent = state.activeEntitlement;
+    final String? raw = ent?.expirationDate;
+    if (ent == null || raw == null) return null;
+    final DateTime? date = DateTime.tryParse(raw)?.toLocal();
+    if (date == null) return null;
+    final String formatted = MaterialLocalizations.of(
+      context,
+    ).formatMediumDate(date);
+    if (ent.periodType == PeriodType.trial) {
+      return context.tr('proTrialActiveNote', {'date': formatted});
+    }
+    return context.tr(ent.willRenew ? 'proRenewsOn' : 'proExpiresOn', {
+      'date': formatted,
+    });
+  }
+
+  Widget _buildActiveProCard(PremiumState state) {
+    final String? status = _activePlanStatus(state);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -514,6 +564,18 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
               fontWeight: FontWeight.w800,
             ),
           ),
+          if (status != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              status,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.72),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           OutlinedButton.icon(
             onPressed: _openManageSubscriptions,
@@ -618,6 +680,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
             package: state.packages[idx],
             isSelected: selected?.identifier == state.packages[idx].identifier,
             savingsPercent: state.computeSavingsPercent(state.packages[idx]),
+            freeTrial: state.freeTrialFor(state.packages[idx]),
             shimmerAnimation: _shimmerController,
             onTap: () {
               HapticFeedback.selectionClick();
@@ -687,7 +750,10 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
               ),
             ),
           ),
-          Text('|', style: TextStyle(color: Colors.white.withValues(alpha: 0.25))),
+          Text(
+            '|',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.25)),
+          ),
           Expanded(
             child: InkWell(
               onTap: state.isBusy ? null : _handleRestore,
@@ -719,7 +785,10 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
               ),
             ),
           ),
-          Text('|', style: TextStyle(color: Colors.white.withValues(alpha: 0.25))),
+          Text(
+            '|',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.25)),
+          ),
           Expanded(
             child: InkWell(
               onTap: _openPrivacyPolicy,
@@ -745,21 +814,129 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
     );
   }
 
-  String _ctaLabel(BuildContext context, Package? pkg) {
-    final intro = pkg?.storeProduct.introductoryPrice;
-    if (intro != null && intro.price == 0.0) {
-      return context.tr('proStartFreeTrial');
-    }
-    return context.tr('proContinueButton');
+  String _ctaLabel(BuildContext context, PremiumState state, Package? pkg) {
+    return state.freeTrialFor(pkg) != null
+        ? context.tr('proStartFreeTrial')
+        : context.tr('proContinueButton');
   }
 
-  String _billingDisclosure(BuildContext context, Package? pkg) {
+  /// App Store disclosure under the button. With a trial it states the trial
+  /// length, the price charged afterwards and how to avoid the charge.
+  String _billingDisclosure(
+    BuildContext context,
+    PremiumState state,
+    Package? pkg,
+  ) {
     if (pkg == null) return context.tr('proCancelAnytime');
-    if (pkg.packageType == PackageType.lifetime) {
-      return context.tr('proLifetimeNote', {'price': pkg.storeProduct.priceString});
+    final planType = SubscriptionPlanTypeX.fromPackage(pkg);
+    if (planType == SubscriptionPlanType.lifetime) {
+      return context.tr('proLifetimeNote', {
+        'price': pkg.storeProduct.priceString,
+      });
     }
-    return context.tr('proAutoRenewNote', {'price': pkg.storeProduct.priceString});
+    final String price = priceWithPeriod(context, planType, pkg.storeProduct);
+    final IntroductoryPrice? trial = state.freeTrialFor(pkg);
+    if (trial != null) {
+      final int? days = trialDays(trial);
+      return days != null
+          ? context.tr('proTrialRenewNote', {'count': '$days', 'price': price})
+          : context.tr('proTrialRenewNoteGeneric', {'price': price});
+    }
+    return context.tr('proAutoRenewNote', {'price': price});
   }
+}
+
+/// Trial length in days for day/week trials; null for month/year trials,
+/// which are described without a day count.
+int? trialDays(IntroductoryPrice trial) {
+  final int n = trial.periodNumberOfUnits;
+  switch (trial.periodUnit) {
+    case PeriodUnit.day:
+      return n;
+    case PeriodUnit.week:
+      return n * 7;
+    case PeriodUnit.month:
+    case PeriodUnit.year:
+    case PeriodUnit.unknown:
+      return null;
+  }
+}
+
+/// "$29.99/year", "$4.99/month"... Plans without a simple period keep the
+/// bare store price.
+String priceWithPeriod(
+  BuildContext context,
+  SubscriptionPlanType type,
+  StoreProduct product,
+) {
+  final String? periodKey = switch (type) {
+    SubscriptionPlanType.yearly => 'proPeriodYear',
+    SubscriptionPlanType.monthly => 'proPeriodMonth',
+    SubscriptionPlanType.weekly => 'proPeriodWeek',
+    _ => null,
+  };
+  return periodKey == null
+      ? product.priceString
+      : '${product.priceString}/${context.tr(periodKey)}';
+}
+
+/// Hero animation that uses only the height left over by the rest of the
+/// paywall: scales down to fit, and hides when the space is too small to
+/// look good. Reports zero intrinsic height so the paywall measures itself
+/// without the hero (the hero never forces scrolling).
+class _FlexibleHero extends StatelessWidget {
+  final bool isCelebrating;
+
+  const _FlexibleHero({required this.isCelebrating});
+
+  static const double _designWidth = 360;
+  static const double _designHeight = 176;
+  static const double _minVisibleHeight = 80;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ZeroIntrinsicHeight(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxHeight < _minVisibleHeight) {
+            return const SizedBox.shrink();
+          }
+          return Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: _designWidth,
+                height: _designHeight,
+                child: PremiumHeroStage(isCelebrating: isCelebrating),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ZeroIntrinsicHeight extends SingleChildRenderObjectWidget {
+  const _ZeroIntrinsicHeight({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderZeroIntrinsicHeight();
+}
+
+class _RenderZeroIntrinsicHeight extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicHeight(double width) => 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => 0;
+
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => 0;
 }
 
 class _BenefitGlassTile extends StatelessWidget {
@@ -776,7 +953,7 @@ class _BenefitGlassTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(16),
@@ -820,6 +997,7 @@ class _AnimatedPlanCard extends StatelessWidget {
   final Package package;
   final bool isSelected;
   final int? savingsPercent;
+  final IntroductoryPrice? freeTrial;
   final Animation<double> shimmerAnimation;
   final VoidCallback onTap;
 
@@ -827,6 +1005,7 @@ class _AnimatedPlanCard extends StatelessWidget {
     required this.package,
     required this.isSelected,
     required this.savingsPercent,
+    required this.freeTrial,
     required this.shimmerAnimation,
     required this.onTap,
   });
@@ -836,8 +1015,15 @@ class _AnimatedPlanCard extends StatelessWidget {
     final planType = SubscriptionPlanTypeX.fromPackage(package);
     final StoreProduct product = package.storeProduct;
     final String planTitle = _localizedPlanTitle(context, planType, product);
-    final String planSubtitle = _planSubtitle(context, planType, product);
-    final String? trialLabel = _trialBadgeLabel(context, product.introductoryPrice);
+    final String? trialLabel = _trialBadgeLabel(context, freeTrial);
+    final int? trialLength = freeTrial == null ? null : trialDays(freeTrial!);
+    // With a trial, say plainly what happens after it ends.
+    final String planSubtitle = trialLength != null
+        ? context.tr('proTrialThenPrice', {
+            'count': '$trialLength',
+            'price': priceWithPeriod(context, planType, product),
+          })
+        : _planSubtitle(context, planType, product);
 
     return GestureDetector(
       onTap: onTap,
@@ -875,8 +1061,9 @@ class _AnimatedPlanCard extends StatelessWidget {
                     boxShadow: isSelected
                         ? [
                             BoxShadow(
-                              color: const Color(0xFFFF7A1A)
-                                  .withValues(alpha: 0.28),
+                              color: const Color(
+                                0xFFFF7A1A,
+                              ).withValues(alpha: 0.28),
                               blurRadius: 18,
                               offset: const Offset(0, 6),
                             ),
@@ -887,7 +1074,7 @@ class _AnimatedPlanCard extends StatelessWidget {
                 );
               },
               child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 15),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
                 decoration: BoxDecoration(
                   color: isSelected
                       ? const Color(0xFF1B1930)
@@ -942,7 +1129,9 @@ class _AnimatedPlanCard extends StatelessWidget {
                           Text(
                             planSubtitle,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.66),
+                              color: trialLength != null
+                                  ? const Color(0xFF6EE7B7)
+                                  : Colors.white.withValues(alpha: 0.66),
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
                             ),
@@ -966,7 +1155,7 @@ class _AnimatedPlanCard extends StatelessWidget {
                         if (product.pricePerMonthString != null &&
                             planType == SubscriptionPlanType.yearly)
                           Text(
-                            '${product.pricePerMonthString}/mo',
+                            '${product.pricePerMonthString}/${context.tr('proPeriodMonth')}',
                             style: const TextStyle(
                               color: Color(0xFFFDE68A),
                               fontSize: 11,
@@ -986,8 +1175,10 @@ class _AnimatedPlanCard extends StatelessWidget {
                 top: -10,
                 left: 16,
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
                       colors: [Color(0xFFFBBF24), Color(0xFFFF9318)],
@@ -1012,8 +1203,10 @@ class _AnimatedPlanCard extends StatelessWidget {
                 top: -10,
                 right: 16,
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
                       colors: [Color(0xFF10B981), Color(0xFF06B6D4)],
@@ -1078,19 +1271,13 @@ class _AnimatedPlanCard extends StatelessWidget {
     }
   }
 
+  /// [intro] is already filtered by eligibility (see [PremiumState.freeTrialFor]).
   String? _trialBadgeLabel(BuildContext context, IntroductoryPrice? intro) {
-    if (intro == null || intro.price > 0) return null;
-    final int n = intro.periodNumberOfUnits;
-    switch (intro.periodUnit) {
-      case PeriodUnit.day:
-        return context.tr('proFreeTrialDays', {'count': '$n'});
-      case PeriodUnit.week:
-        return context.tr('proFreeTrialDays', {'count': '${n * 7}'});
-      case PeriodUnit.month:
-      case PeriodUnit.year:
-      case PeriodUnit.unknown:
-        return context.tr('proFreeTrialBadge');
-    }
+    if (intro == null) return null;
+    final int? days = trialDays(intro);
+    return days != null
+        ? context.tr('proFreeTrialDays', {'count': '$days'})
+        : context.tr('proFreeTrialBadge');
   }
 }
 
@@ -1163,8 +1350,9 @@ class _BeastCtaButtonState extends State<_BeastCtaButton>
                   borderRadius: BorderRadius.circular(18),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFFFF6B00)
-                          .withValues(alpha: 0.35 + 0.15 * _pulseController.value),
+                      color: const Color(
+                        0xFFFF6B00,
+                      ).withValues(alpha: 0.35 + 0.15 * _pulseController.value),
                       blurRadius: 20,
                       offset: const Offset(0, 6),
                     ),
@@ -1228,7 +1416,12 @@ class _CtaSheenPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final double x = -size.width * 0.4 + (size.width * 1.8) * progress;
-    final Rect rect = Rect.fromLTWH(x, -size.height, size.width * 0.32, size.height * 3);
+    final Rect rect = Rect.fromLTWH(
+      x,
+      -size.height,
+      size.width * 0.32,
+      size.height * 3,
+    );
     final Paint paint = Paint()
       ..shader = LinearGradient(
         colors: [

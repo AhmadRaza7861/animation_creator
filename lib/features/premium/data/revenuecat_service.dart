@@ -51,6 +51,50 @@ class RevenueCatService {
 
   Future<CustomerInfo> restorePurchases() => Purchases.restorePurchases();
 
+  /// App Store country of the signed-in Apple ID (e.g. "RUS", "USA"), read
+  /// from the device by StoreKit, so it works offline. Configures RevenueCat
+  /// first (required before any Purchases call). Never throws: returns null
+  /// when unsupported (Android/tests) or when the device cannot answer.
+  ///
+  /// Pass [assumeConfigured] when RevenueCat was just configured, to skip the
+  /// extra configure check.
+  Future<String?> getStoreCountry({bool assumeConfigured = false}) async {
+    if (!isSupportedPlatform) return null;
+    try {
+      if (!assumeConfigured && !await configure()) return null;
+      final Storefront? storefront = await Purchases.storefront;
+      return storefront?.countryCode;
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      debugPrint('[RevenueCat] storefront lookup failed: $e');
+      return null;
+    }
+  }
+
+  /// Asks the App Store whether this Apple ID can still get each product's
+  /// free trial / intro offer. A product's `introductoryPrice` is the same for
+  /// everyone, so without this check people who already used the trial would
+  /// see "3 days free" and then be charged immediately.
+  ///
+  /// Never throws: returns an empty map when the check is not possible, and
+  /// callers then treat the trial as not available (safe default).
+  Future<Map<String, IntroEligibilityStatus>> checkTrialEligibility(
+    List<String> productIds,
+  ) async {
+    if (!isSupportedPlatform || productIds.isEmpty) return const {};
+    try {
+      final result =
+          await Purchases.checkTrialOrIntroductoryPriceEligibility(productIds);
+      return result.map((id, eligibility) => MapEntry(id, eligibility.status));
+    } on MissingPluginException {
+      return const {};
+    } catch (e) {
+      debugPrint('[RevenueCat] trial eligibility check failed: $e');
+      return const {};
+    }
+  }
+
   void addCustomerInfoUpdateListener(CustomerInfoUpdateListener listener) {
     if (!isSupportedPlatform) return;
     try {

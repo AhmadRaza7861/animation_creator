@@ -4,7 +4,9 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../projects/data/project_repository.dart';
 import '../../../projects/data/project_thumbnail_helper.dart';
+import '../../data/tutorial_access_service.dart';
 import '../../data/tutorial_project_builder.dart';
+import '../widgets/tutorial_unlock_sheet.dart';
 import '../../domain/template_model.dart';
 import '../../../../core/widgets/primary_button.dart';
 import '../../../../core/widgets/app_back_button.dart';
@@ -37,12 +39,39 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
   void initState() {
     super.initState();
     _startAnimationLoop();
+    TutorialAccessService.instance.addListener(_onAccessChanged);
   }
 
   @override
   void dispose() {
     _animationTimer?.cancel();
+    TutorialAccessService.instance.removeListener(_onAccessChanged);
     super.dispose();
+  }
+
+  void _onAccessChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _isLocked => TutorialAccessService.instance.isLocked(widget.template);
+
+  /// Start button: locked Pro lessons open the unlock sheet first, then
+  /// continue straight into the lesson once unlocked.
+  Future<void> _onStartPressed() async {
+    if (_isLocked) {
+      final bool unlocked =
+          await TutorialUnlockSheet.requestAccess(context, widget.template);
+      if (!mounted || !unlocked || _isLocked) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF059669),
+          content: Text(context.tr('tutUnlockedToast')),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+    await _startLesson();
   }
 
   void _startAnimationLoop() {
@@ -311,13 +340,15 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 24.0),
                     child: PrimaryButton(
-                      text: _selectedMode == TemplateMode.drawAccordingTemplate
-                          ? context.tr('startGuidedPractice')
-                          : context.tr('loadArtworkInStudio'),
-                      icon: Icons.draw_rounded,
+                      text: _isLocked
+                          ? context.tr('tutUnlockToStart')
+                          : _selectedMode == TemplateMode.drawAccordingTemplate
+                              ? context.tr('startGuidedPractice')
+                              : context.tr('loadArtworkInStudio'),
+                      icon: _isLocked ? Icons.lock_rounded : Icons.draw_rounded,
                       height: isTablet ? 58 : 54,
                       borderRadius: 16,
-                      onPressed: _startLesson,
+                      onPressed: _onStartPressed,
                       isLoading: _isCreating,
                     ),
                   ),

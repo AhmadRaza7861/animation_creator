@@ -7,7 +7,14 @@ import 'package:fluttertoast/fluttertoast.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/widgets/custom_switch.dart';
+import '../../../../core/services/analytics_service.dart';
+import '../../../premium/data/premium_cache_service.dart';
+import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/data/store_region_service.dart';
+import '../../../premium/presentation/screens/premium_screen.dart';
+import '../../../premium/presentation/widgets/pro_unlock_sheet.dart';
 import '../../../projects/presentation/widgets/preview_pattern_painter.dart';
+import '../../../templates/data/tutorial_access_service.dart';
 import '../../services/auto_between_service.dart';
 import '../controllers/editor_controller.dart';
 
@@ -42,6 +49,15 @@ class AutoBetweenSheet extends StatefulWidget {
       return;
     }
 
+    // Locked (free iOS users, not Russian): straight to the Pro screen; open
+    // the tool only if they got Pro there. Russian users open the tool and
+    // get the Pro / watch-ad choice on Generate.
+    if (ProFeatureGate.isAutoBetweenLocked &&
+        !StoreRegionService.instance.isRussianUser) {
+      if (!await _openProScreen(context)) return;
+      if (!context.mounted) return;
+    }
+
     if (controller.activeSticker != null) {
       controller.stampActiveSticker();
     }
@@ -70,6 +86,20 @@ class AutoBetweenSheet extends StatefulWidget {
         );
       },
     );
+  }
+
+  /// Opens the Pro screen. Resolves to true when Auto Between is unlocked
+  /// afterwards (Pro bought or restored).
+  static Future<bool> _openProScreen(BuildContext context) async {
+    AnalyticsService.instance.logEvent(
+      name: 'auto_between_locked_tap',
+      parameters: {'flow': 'paywall'},
+    );
+    await PremiumScreen.show(context);
+    if (PremiumCacheService.cachedIsPro) {
+      TutorialAccessService.instance.setPro(true);
+    }
+    return !ProFeatureGate.isAutoBetweenLocked;
   }
 
   @override
@@ -103,12 +133,40 @@ class _AutoBetweenSheetState extends State<AutoBetweenSheet>
       vsync: this,
       duration: _computePreviewDuration(),
     )..repeat();
+    TutorialAccessService.instance.addListener(_onProStatusChanged);
   }
 
   @override
   void dispose() {
+    TutorialAccessService.instance.removeListener(_onProStatusChanged);
     _previewController.dispose();
     super.dispose();
+  }
+
+  void _onProStatusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Locked Generate: Russian users get Pro or one rewarded ad for this
+  /// generation; everyone else goes to the Pro screen.
+  Future<bool> _ensureCanGenerate() async {
+    if (!ProFeatureGate.isAutoBetweenLocked) return true;
+    if (!StoreRegionService.instance.isRussianUser) {
+      final bool unlocked = await AutoBetweenSheet._openProScreen(context);
+      return unlocked && mounted;
+    }
+    final bool ok = await ProUnlockSheet.show(
+      context,
+      ProUnlockSheet(
+        feature: 'auto_between',
+        analyticsParams: {'between_count': _betweenCount, 'flow': 'ad_sheet'},
+        title: context.tr('abLockedTitle'),
+        subtitle: context.tr('abLockedSubtitle'),
+        adLabel: context.tr('abWatchAdGenerate'),
+        adNotFinishedMessage: context.tr('abAdNotFinished'),
+      ),
+    );
+    return ok && mounted;
   }
 
   Duration _computePreviewDuration() {
@@ -262,6 +320,12 @@ class _AutoBetweenSheetState extends State<AutoBetweenSheet>
 
   Future<void> _onGenerate() async {
     if (_isGenerating) return;
+    if (!await _ensureCanGenerate()) return;
+    if (!mounted) return;
+    await _generate();
+  }
+
+  Future<void> _generate() async {
     setState(() => _isGenerating = true);
 
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
@@ -806,6 +870,10 @@ class _AutoBetweenSheetState extends State<AutoBetweenSheet>
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
+                              if (ProFeatureGate.isAutoBetweenLocked) ...[
+                                const SizedBox(width: 8),
+                                const _ProTag(),
+                              ],
                             ],
                           ),
                         ),
@@ -1417,6 +1485,38 @@ class _AutoDismissUndoBannerState extends State<_AutoDismissUndoBanner> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// White "lock PRO" tag shown on the orange Generate button when locked.
+class _ProTag extends StatelessWidget {
+  const _ProTag();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.lock_rounded, size: 10, color: ColorConstants.primary),
+          const SizedBox(width: 3),
+          Text(
+            context.tr('proBadgeLabel'),
+            style: const TextStyle(
+              color: ColorConstants.primary,
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
       ),
     );
   }

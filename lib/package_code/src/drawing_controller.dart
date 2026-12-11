@@ -486,6 +486,28 @@ class DrawingController extends ChangeNotifier {
       <String, _LayerRasterEntry>{};
   int _rasterBakeEpoch = 0;
   Timer? _snapshotDebounceTimer;
+  bool _isLifecyclePaused = false;
+
+  /// Pauses background offscreen GPU bakes and debounced snapshot updates while
+  /// the Android Activity is backgrounding or tearing down its surface, so
+  /// `1.raster` doesn't receive new `toImage` jobs right before
+  /// `Shell::OnPlatformViewDestroyed`.
+  void setLifecyclePaused(bool paused) {
+    if (_isLifecyclePaused == paused) return;
+    _isLifecyclePaused = paused;
+    if (paused) {
+      _snapshotDebounceTimer?.cancel();
+      _snapshotDebounceTimer = null;
+      _hasPendingSnapshotUpdate = false;
+      _pendingAdditionalDraw = null;
+      _rasterBakeEpoch++;
+      _activeBakeEpoch++;
+      _isBakingActive = false;
+      for (final _LayerRasterEntry entry in _layerRasterCache.values) {
+        entry.baking = false;
+      }
+    }
+  }
 
   // Incremental offscreen backing for long continuous active strokes (`_UpPainter`).
   ui.Image? _activeBakedImage;
@@ -514,11 +536,7 @@ class DrawingController extends ChangeNotifier {
   /// Renders the active [drawingContent], compositing progressively baked
   /// offscreen prefix dabs `[0.._activeBakedUpToSample)` as 1 GPU quad so
   /// long non-stop strokes maintain O(1) GPU raster cost on mobile GPUs.
-  void drawActiveContentCached(
-    Canvas canvas,
-    Size size,
-    PaintContent active,
-  ) {
+  void drawActiveContentCached(Canvas canvas, Size size, PaintContent active) {
     if (!active.supportsActiveRangeBaking ||
         active.paint.blendMode != BlendMode.srcOver ||
         size.isEmpty) {
@@ -562,7 +580,7 @@ class DrawingController extends ChangeNotifier {
     final int frozen = active.committedSampleCount;
     final int nextTarget = (frozen ~/ 48) * 48;
     final int startSample = validBase ? _activeBakedUpToSample : 0;
-    if (nextTarget > startSample && !_isBakingActive) {
+    if (nextTarget > startSample && !_isBakingActive && !_isLifecyclePaused) {
       _scheduleActiveStrokeBake(active, size, startSample, nextTarget);
     }
   }
@@ -573,7 +591,11 @@ class DrawingController extends ChangeNotifier {
     int startSample,
     int targetSample,
   ) {
-    if (!_mounted || size.isEmpty || targetSample <= startSample) return;
+    if (!_mounted ||
+        _isLifecyclePaused ||
+        size.isEmpty ||
+        targetSample <= startSample)
+      return;
     _isBakingActive = true;
 
     final double dpr = ui.PlatformDispatcher.instance.views.isNotEmpty
@@ -612,57 +634,60 @@ class DrawingController extends ChangeNotifier {
     active.drawCommittedRange(recCanvas, size, startSample, targetSample);
 
     final ui.Picture pic = rec.endRecording();
-    pic.toImage(targetW, targetH).then((ui.Image img) {
-      try {
-        pic.dispose();
-      } catch (_) {}
+    pic
+        .toImage(targetW, targetH)
+        .then((ui.Image img) {
+          try {
+            pic.dispose();
+          } catch (_) {}
 
-      final bool stillValid =
-          _mounted &&
-          epoch == _activeBakeEpoch &&
-          drawingContent == active &&
-          active.paint.strokeWidth == curWidth &&
-          active.paint.color.toARGB32() == curColor &&
-          targetSample <= active.committedSampleCount;
+          final bool stillValid =
+              _mounted &&
+              epoch == _activeBakeEpoch &&
+              drawingContent == active &&
+              active.paint.strokeWidth == curWidth &&
+              active.paint.color.toARGB32() == curColor &&
+              targetSample <= active.committedSampleCount;
 
-      if (!stillValid) {
-        try {
-          img.dispose();
-        } catch (_) {}
-        _isBakingActive = false;
-        return;
-      }
+          if (!stillValid) {
+            try {
+              img.dispose();
+            } catch (_) {}
+            _isBakingActive = false;
+            return;
+          }
 
-      final ui.Image? oldImg = _activeBakedImage;
-      _activeBakedImage = img;
-      _activeBakedUpToSample = targetSample;
-      _activeBakedContentRef = active;
-      _activeBakedSize = size;
-      _activeBakedWidth = curWidth;
-      _activeBakedColor = curColor;
-      _isBakingActive = false;
+          final ui.Image? oldImg = _activeBakedImage;
+          _activeBakedImage = img;
+          _activeBakedUpToSample = targetSample;
+          _activeBakedContentRef = active;
+          _activeBakedSize = size;
+          _activeBakedWidth = curWidth;
+          _activeBakedColor = curColor;
+          _isBakingActive = false;
 
-      if (oldImg != null && oldImg != img) {
-        try {
-          oldImg.dispose();
-        } catch (_) {}
-      }
-      if (drawingContent == active) {
-        _refresh();
-      }
+          if (oldImg != null && oldImg != img) {
+            try {
+              oldImg.dispose();
+            } catch (_) {}
+          }
+          if (drawingContent == active) {
+            _refresh();
+          }
 
-      // Immediately schedule next chunk if user kept scribbling fast during bake.
-      final int frozen = active.committedSampleCount;
-      final int nextTarget = (frozen ~/ 48) * 48;
-      if (nextTarget > targetSample) {
-        _scheduleActiveStrokeBake(active, size, targetSample, nextTarget);
-      }
-    }).catchError((_) {
-      try {
-        pic.dispose();
-      } catch (_) {}
-      _isBakingActive = false;
-    });
+          // Immediately schedule next chunk if user kept scribbling fast during bake.
+          final int frozen = active.committedSampleCount;
+          final int nextTarget = (frozen ~/ 48) * 48;
+          if (nextTarget > targetSample) {
+            _scheduleActiveStrokeBake(active, size, targetSample, nextTarget);
+          }
+        })
+        .catchError((_) {
+          try {
+            pic.dispose();
+          } catch (_) {}
+          _isBakingActive = false;
+        });
   }
 
   /// True when [layer] has a valid baked image matching [size] covering `[0..upTo)`
@@ -673,13 +698,13 @@ class DrawingController extends ChangeNotifier {
     final _LayerRasterEntry? entry = _layerRasterCache[layer.id];
     final int startIdx =
         (entry != null &&
-                entry.image != null &&
-                entry.size == size &&
-                entry.upToIndex > 0 &&
-                entry.upToIndex <= count &&
-                layer.canAppendRangeCleanly(entry.upToIndex, count))
-            ? entry.upToIndex
-            : 0;
+            entry.image != null &&
+            entry.size == size &&
+            entry.upToIndex > 0 &&
+            entry.upToIndex <= count &&
+            layer.canAppendRangeCleanly(entry.upToIndex, count))
+        ? entry.upToIndex
+        : 0;
     for (int i = startIdx; i < count; i++) {
       final item = layer.history[i];
       if (item is Eraser || item is EraserHole) {
@@ -727,7 +752,10 @@ class DrawingController extends ChangeNotifier {
       if (layer == null ||
           entry.upToIndex > layer.currentIndex ||
           (entry.upToIndex > 0 &&
-              !layer.canAppendRangeCleanly(entry.upToIndex, layer.currentIndex))) {
+              !layer.canAppendRangeCleanly(
+                entry.upToIndex,
+                layer.currentIndex,
+              ))) {
         try {
           entry.image?.dispose();
         } catch (_) {}
@@ -805,12 +833,7 @@ class DrawingController extends ChangeNotifier {
 
   /// Renders [layer] using its cached incremental `ui.Image` when available,
   /// only drawing trailing unbaked strokes [upToIndex..currentIndex).
-  void drawLayerCached(
-    Canvas canvas,
-    Size size,
-    LayerData layer,
-    bool deeper,
-  ) {
+  void drawLayerCached(Canvas canvas, Size size, LayerData layer, bool deeper) {
     final int count = layer.currentIndex.clamp(0, layer.history.length);
     if (count == 0) return;
 
@@ -851,13 +874,32 @@ class DrawingController extends ChangeNotifier {
     }
   }
 
-  void _scheduleLayerBake(LayerData layer, Size size) {
-    if (!_mounted || size.isEmpty) return;
-    final int count = layer.currentIndex.clamp(0, layer.history.length);
-    if (count == 0) return;
+  bool _shouldBakeLayer(LayerData layer, int count) {
+    if (count >= 4) return true;
+    for (int i = 0; i < count; i++) {
+      final PaintContent item = layer.history[i];
+      if (item is BlurContent ||
+          item is SmudgeContent ||
+          item is FillContent ||
+          item is ShapeStickerContent ||
+          item is ClippedHistoryContent ||
+          item is GroupContent ||
+          item.supportsActiveRangeBaking) {
+        return true;
+      }
+    }
+    return false;
+  }
 
-    final _LayerRasterEntry entry =
-        _layerRasterCache.putIfAbsent(layer.id, _LayerRasterEntry.new);
+  void _scheduleLayerBake(LayerData layer, Size size) {
+    if (!_mounted || _isLifecyclePaused || size.isEmpty) return;
+    final int count = layer.currentIndex.clamp(0, layer.history.length);
+    if (count == 0 || !_shouldBakeLayer(layer, count)) return;
+
+    final _LayerRasterEntry entry = _layerRasterCache.putIfAbsent(
+      layer.id,
+      _LayerRasterEntry.new,
+    );
     if (entry.baking) return;
 
     final double dpr = ui.PlatformDispatcher.instance.views.isNotEmpty
@@ -926,69 +968,76 @@ class DrawingController extends ChangeNotifier {
     }
 
     final ui.Picture pic = rec.endRecording();
-    pic.toImage(targetW, targetH).then((ui.Image img) {
-      try {
-        pic.dispose();
-      } catch (_) {}
+    pic
+        .toImage(targetW, targetH)
+        .then((ui.Image img) {
+          try {
+            pic.dispose();
+          } catch (_) {}
 
-      final _LayerRasterEntry? curEntry = _layerRasterCache[layer.id];
-      final bool stillValid =
-          _mounted &&
-          epoch == _rasterBakeEpoch &&
-          layers.contains(layer) &&
-          targetCount <= layer.currentIndex &&
-          curEntry != null &&
-          (!incremental ||
-              (curEntry.upToIndex == bakedStart && curEntry.size == size));
+          final _LayerRasterEntry? curEntry = _layerRasterCache[layer.id];
+          final bool stillValid =
+              _mounted &&
+              epoch == _rasterBakeEpoch &&
+              layers.contains(layer) &&
+              targetCount <= layer.currentIndex &&
+              curEntry != null &&
+              (!incremental ||
+                  (curEntry.upToIndex == bakedStart && curEntry.size == size));
 
-      if (!stillValid) {
-        try {
-          img.dispose();
-        } catch (_) {}
-        if (curEntry != null) {
+          if (!stillValid) {
+            try {
+              img.dispose();
+            } catch (_) {}
+            if (curEntry != null) {
+              curEntry.baking = false;
+            }
+            return;
+          }
+
+          final ui.Image? oldImg = curEntry.image;
+          curEntry.image = img;
+          curEntry.upToIndex = targetCount;
+          curEntry.size = size;
           curEntry.baking = false;
-        }
-        return;
-      }
 
-      final ui.Image? oldImg = curEntry.image;
-      curEntry.image = img;
-      curEntry.upToIndex = targetCount;
-      curEntry.size = size;
-      curEntry.baking = false;
+          if (oldImg != null && oldImg != img) {
+            try {
+              oldImg.dispose();
+            } catch (_) {}
+          }
 
-      if (oldImg != null && oldImg != img) {
-        try {
-          oldImg.dispose();
-        } catch (_) {}
-      }
+          // Release per-stroke Picture chunks now safely baked into the layer texture.
+          for (
+            int i = bakedStart;
+            i < targetCount && i < layer.history.length;
+            i++
+          ) {
+            layer.history[i].clearRenderCache();
+          }
 
-      // Release per-stroke Picture chunks now safely baked into the layer texture.
-      for (int i = bakedStart; i < targetCount && i < layer.history.length; i++) {
-        layer.history[i].clearRenderCache();
-      }
+          // Replace any heavy unbaked composite Picture with the newly baked 1-quad texture!
+          try {
+            cachedPicture?.dispose();
+          } catch (_) {}
+          cachedPicture = null;
+          lastRenderedSize = null;
+          lastTotalIndex = -1;
+          _refreshDeep();
 
-      // Replace any heavy unbaked composite Picture with the newly baked 1-quad texture!
-      try {
-        cachedPicture?.dispose();
-      } catch (_) {}
-      cachedPicture = null;
-      lastRenderedSize = null;
-      lastTotalIndex = -1;
-      _refreshDeep();
-
-      if (layer.currentIndex > targetCount) {
-        _scheduleLayerBake(layer, size);
-      }
-    }).catchError((_) {
-      try {
-        pic.dispose();
-      } catch (_) {}
-      final _LayerRasterEntry? curEntry = _layerRasterCache[layer.id];
-      if (curEntry != null) {
-        curEntry.baking = false;
-      }
-    });
+          if (layer.currentIndex > targetCount) {
+            _scheduleLayerBake(layer, size);
+          }
+        })
+        .catchError((_) {
+          try {
+            pic.dispose();
+          } catch (_) {}
+          final _LayerRasterEntry? curEntry = _layerRasterCache[layer.id];
+          if (curEntry != null) {
+            curEntry.baking = false;
+          }
+        });
   }
 
   /// Callback to obtain the canvas background image/template if present
@@ -2105,14 +2154,28 @@ class DrawingController extends ChangeNotifier {
       canvas.restore();
 
       final ui.Picture picture = recorder.endRecording();
-      final ui.Image snapshotImage = await picture.toImage(width, height);
+      final ui.Image snapshotImage;
+      try {
+        snapshotImage = await picture.toImage(width, height);
+      } finally {
+        try {
+          picture.dispose();
+        } catch (_) {}
+      }
 
-      final FloodFillResult? fillResult = await FloodFill.fillWithResult(
-        image: snapshotImage,
-        startPoint: startPoint,
-        fillColor: drawConfig.value.color,
-        tolerance: drawConfig.value.tolerance,
-      );
+      final FloodFillResult? fillResult;
+      try {
+        fillResult = await FloodFill.fillWithResult(
+          image: snapshotImage,
+          startPoint: startPoint,
+          fillColor: drawConfig.value.color,
+          tolerance: drawConfig.value.tolerance,
+        );
+      } finally {
+        try {
+          snapshotImage.dispose();
+        } catch (_) {}
+      }
 
       if (fillResult != null) {
         if (!fillResult.isUnderneath) {
@@ -2301,19 +2364,24 @@ class DrawingController extends ChangeNotifier {
       final ui.Image image = await renderObject.toImage(pixelRatio: 1.0);
 
       if (forEyedropper) {
-        final ByteData? data = await image.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        if (data == null) return;
+        final ByteData? data;
+        try {
+          data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          if (data == null) return;
 
-        // 验证当前工具仍然是吸管
-        if (drawingContent is Eyedropper) {
-          (drawingContent as Eyedropper).setImageData(
-            data.buffer.asUint8List(),
-            image.width,
-            image.height,
-          );
-          _refresh(); // 刷新绘制，展示预览
+          // 验证当前工具仍然是吸管
+          if (drawingContent is Eyedropper) {
+            (drawingContent as Eyedropper).setImageData(
+              data.buffer.asUint8List(),
+              image.width,
+              image.height,
+            );
+            _refresh(); // 刷新绘制，展示预览
+          }
+        } finally {
+          try {
+            image.dispose();
+          } catch (_) {}
         }
       } else {
         // Blur and Smudge use the whole snapshot image
@@ -2427,10 +2495,16 @@ class DrawingController extends ChangeNotifier {
     }
 
     final ui.Picture picture = recorder.endRecording();
-    return await picture.toImage(
-      renderSize.width.toInt(),
-      renderSize.height.toInt(),
-    );
+    try {
+      return await picture.toImage(
+        renderSize.width.toInt(),
+        renderSize.height.toInt(),
+      );
+    } finally {
+      try {
+        picture.dispose();
+      } catch (_) {}
+    }
   }
 
   /// 更新实时快照
@@ -2444,11 +2518,11 @@ class DrawingController extends ChangeNotifier {
   bool _pendingIncludeBackground = false;
 
   void _scheduleSnapshotUpdate() {
-    if (!_mounted) return;
+    if (!_mounted || _isLifecyclePaused) return;
     _snapshotDebounceTimer?.cancel();
     _snapshotDebounceTimer = Timer(const Duration(milliseconds: 90), () {
       _snapshotDebounceTimer = null;
-      if (_mounted) {
+      if (_mounted && !_isLifecyclePaused) {
         updateSnapshot();
       }
     });
@@ -2460,6 +2534,7 @@ class DrawingController extends ChangeNotifier {
   }) {
     _snapshotDebounceTimer?.cancel();
     _snapshotDebounceTimer = null;
+    if (!_mounted || _isLifecyclePaused) return;
     final drawOverlay = additionalDraw ?? activeOverlayPainter;
 
     if (_isUpdatingSnapshot) {
@@ -2979,8 +3054,13 @@ class DrawingController extends ChangeNotifier {
 
       final double ratio = pixelRatio ?? View.of(context).devicePixelRatio;
       final ui.Image image = await renderObject.toImage(pixelRatio: ratio);
-
-      return await image.toByteData(format: format);
+      try {
+        return await image.toByteData(format: format);
+      } finally {
+        try {
+          image.dispose();
+        } catch (_) {}
+      }
     } catch (e, stack) {
       debugPrint('获取图片数据失败: $e\n$stack');
       return null;

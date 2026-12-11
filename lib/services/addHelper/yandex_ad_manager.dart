@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:yandex_mobileads/mobile_ads.dart';
@@ -12,8 +13,17 @@ import 'package:yandex_mobileads/mobile_ads.dart';
 class YandexAdManager {
   YandexAdManager._();
 
-  static const String openAppAdUnitId = 'R-M-20328915-1';
-  static const String interstitialAdUnitId = 'R-M-20328915-2';
+  // Each platform has its own Yandex app, so its own ad units.
+  // Android app units: R-M-20328915-*; iOS app (ID 20627334): R-M-20627334-*.
+  static String get openAppAdUnitId =>
+      Platform.isIOS ? 'R-M-20627334-1' : 'R-M-20328915-1';
+  static String get interstitialAdUnitId =>
+      Platform.isIOS ? 'R-M-20627334-2' : 'R-M-20328915-2';
+
+  /// Rewarded unit (used to unlock Pro tutorials; iOS only for now, Android
+  /// has no Yandex rewarded unit yet).
+  static String? get rewardedAdUnitId =>
+      Platform.isIOS ? 'R-M-20627334-3' : null;
 
   static Future<void>? _initFuture;
 
@@ -40,7 +50,7 @@ class YandexAdManager {
     try {
       await initialize();
       final AppOpenAd ad = await AppOpenAdLoader().loadAd(
-        adRequest: const AdRequest(adUnitId: openAppAdUnitId),
+        adRequest: AdRequest(adUnitId: openAppAdUnitId),
       );
       debugPrint('[YandexAds] Open app ad loaded');
       _openAd = ad;
@@ -92,6 +102,56 @@ class YandexAdManager {
     _isShowingOpenAd = false;
   }
 
+  // ================= REWARDED AD =================
+
+  /// Loads and shows a rewarded ad. Returns true when the reward was earned,
+  /// false when the user closed it early, and null when no ad was available
+  /// (no unit, no fill, offline, show error). Never throws or hangs.
+  static Future<bool?> showRewardedForUnlock({
+    Duration loadTimeout = const Duration(seconds: 10),
+  }) async {
+    final String? unitId = rewardedAdUnitId;
+    if (unitId == null) return null;
+    RewardedAd? ad;
+    try {
+      await initialize();
+      ad = await RewardedAdLoader()
+          .loadAd(adRequest: AdRequest(adUnitId: unitId))
+          .timeout(loadTimeout);
+    } catch (e) {
+      debugPrint('[YandexAds] Rewarded failed to load: $e');
+      return null;
+    }
+
+    bool earned = false;
+    bool failed = false;
+    try {
+      await ad.setAdEventListener(
+        eventListener: RewardedAdEventListener(
+          onAdShown: () => debugPrint('[YandexAds] Rewarded shown'),
+          onAdFailedToShow: (AdError error) {
+            debugPrint('[YandexAds] Rewarded failed to show: ${error.description}');
+            failed = true;
+          },
+          onAdDismissed: () {},
+          onAdClicked: () {},
+          onAdImpression: (_) {},
+          onRewarded: (_) => earned = true,
+        ),
+      );
+      await ad.show();
+      final reward = await ad.waitForDismiss();
+      if (reward != null) earned = true;
+    } catch (e) {
+      debugPrint('[YandexAds] Rewarded show error: $e');
+      failed = true;
+    } finally {
+      ad.destroy();
+    }
+    if (earned) return true;
+    return failed ? null : false;
+  }
+
   // ================= INTERSTITIAL AD =================
 
   static InterstitialAd? _interstitialAd;
@@ -107,7 +167,7 @@ class YandexAdManager {
     try {
       await initialize();
       final InterstitialAd ad = await InterstitialAdLoader().loadAd(
-        adRequest: const AdRequest(adUnitId: interstitialAdUnitId),
+        adRequest: AdRequest(adUnitId: interstitialAdUnitId),
       );
       debugPrint('[YandexAds] Interstitial loaded');
       _interstitialAd = ad;

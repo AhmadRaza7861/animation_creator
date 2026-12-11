@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/widgets/app_back_button.dart';
+import '../../../premium/data/store_region_service.dart';
 import '../../../../services/addHelper/ad_maniget.dart';
 import '../../../projects/data/project_repository.dart';
+import '../../data/tutorial_access_service.dart';
 import '../../data/tutorials_data.dart';
+import '../widgets/tutorial_unlock_sheet.dart';
 import '../../data/tutorial_project_builder.dart';
 import '../../domain/template_model.dart';
 import 'template_detail_screen.dart';
@@ -39,11 +42,17 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
     super.initState();
     _loadTemplates();
     _scrollController.addListener(_onScroll);
+    TutorialAccessService.instance.addListener(_onAccessChanged);
+  }
+
+  void _onAccessChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
+    TutorialAccessService.instance.removeListener(_onAccessChanged);
     _scrollController.dispose();
     _showBackToTop.dispose();
     _searchController.dispose();
@@ -110,7 +119,18 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
 
 
   void _openDetail(TemplateModel template) async {
-    await AdManager.showTutorialInterstitialIfEnabled();
+    final access = TutorialAccessService.instance;
+    // Locked lesson (non-Russian users): straight to the Pro screen; open the
+    // lesson only if they got Pro there.
+    if (access.isLocked(template) && !StoreRegionService.instance.isRussianUser) {
+      final bool unlocked =
+          await TutorialUnlockSheet.requestAccess(context, template);
+      if (!unlocked || !mounted) return;
+    }
+    // Locked lessons get the Pro/ad offer instead: no extra interstitial.
+    if (!access.isLocked(template)) {
+      await AdManager.showTutorialInterstitialIfEnabled();
+    }
     if (!mounted) return;
     final projectId = await Navigator.push<String>(
       context,
@@ -419,6 +439,17 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
 
   // Featured Spotlight Lesson Card
   Widget _buildFeaturedSpotlightCard(TemplateModel template) {
+    final bool locked = TutorialAccessService.instance.isLocked(template);
+    return Stack(
+      children: [
+        _buildFeaturedSpotlightCardBody(template),
+        if (locked)
+          const Positioned(top: 10, right: 10, child: TutorialLockBadge()),
+      ],
+    );
+  }
+
+  Widget _buildFeaturedSpotlightCardBody(TemplateModel template) {
     final canvases = (template.projectState?['canvases'] as List?) ?? [];
 
     return GestureDetector(
@@ -661,6 +692,14 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                       right: 6,
                       child: _buildDifficultyTag(template.difficulty),
                     ),
+
+                    // Bottom-Right Pro lock (iOS free users only)
+                    if (TutorialAccessService.instance.isLocked(template))
+                      const Positioned(
+                        bottom: 6,
+                        right: 6,
+                        child: TutorialLockBadge(),
+                      ),
                   ],
                 ),
               ),

@@ -16,6 +16,9 @@ import '../widgets/project_card.dart';
 import 'create_project_screen.dart';
 import '../../../templates/presentation/screens/templates_screen.dart';
 import '../../../templates/presentation/screens/template_detail_screen.dart';
+import '../../../templates/data/tutorial_access_service.dart';
+import '../../../premium/data/store_region_service.dart';
+import '../../../templates/presentation/widgets/tutorial_unlock_sheet.dart';
 import '../../../templates/data/tutorials_data.dart';
 import '../../../templates/data/tutorial_project_builder.dart';
 import '../../../templates/domain/template_model.dart';
@@ -35,14 +38,16 @@ class ProjectsScreen extends ConsumerStatefulWidget {
   ConsumerState<ProjectsScreen> createState() => _ProjectsScreenState();
 }
 
-class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware {
+class _ProjectsScreenState extends ConsumerState<ProjectsScreen>
+    with RouteAware {
   List<ProjectMeta> _projects = [];
   List<TemplateModel> _featuredTemplates = [];
   int _currentTab = 0; // 0: Home, 1: Projects
 
   // Projects search state
   String _projectSearchQuery = '';
-  final TextEditingController _projectSearchController = TextEditingController();
+  final TextEditingController _projectSearchController =
+      TextEditingController();
   bool _isOpeningProject = false;
   bool _isBackfillingThumbnails = false;
   final Set<String> _checkedMissingThumbKeys = <String>{};
@@ -52,6 +57,11 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
     super.initState();
     AnalyticsService.instance.logScreenView(screenName: 'ProjectsScreen');
     _loadData();
+    TutorialAccessService.instance.addListener(_onTutorialAccessChanged);
+  }
+
+  void _onTutorialAccessChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -72,15 +82,13 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
   @override
   void dispose() {
     routeObserver.unsubscribe(this);
+    TutorialAccessService.instance.removeListener(_onTutorialAccessChanged);
     _projectSearchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadData() async {
-    await Future.wait([
-      _loadProjectsInternal(),
-      _loadFeaturedTutorials(),
-    ]);
+    await Future.wait([_loadProjectsInternal(), _loadFeaturedTutorials()]);
     if (mounted) {
       setState(() {});
       RatingStrategyService.recordHomeVisit(context);
@@ -89,6 +97,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
 
   Future<void> _loadProjectsInternal() async {
     final projects = await widget.repository.listProjects();
+    _keepStartedTutorialsUnlocked(projects);
     if (mounted) {
       _projects = projects;
       unawaited(_backfillMissingThumbnails(projects));
@@ -97,12 +106,23 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
 
   Future<void> _loadProjects() async {
     final projects = await widget.repository.listProjects();
+    _keepStartedTutorialsUnlocked(projects);
     if (mounted) {
       setState(() {
         _projects = projects;
       });
       unawaited(_backfillMissingThumbnails(projects));
     }
+  }
+
+  /// Tutorials the user already started (saved as a project with the
+  /// tutorial's name) stay unlocked even if they are Pro lessons.
+  void _keepStartedTutorialsUnlocked(List<ProjectMeta> projects) {
+    unawaited(
+      TutorialAccessService.instance.unlockStartedFromProjectTitles(
+        projects.map((p) => p.title),
+      ),
+    );
   }
 
   Future<void> _backfillMissingThumbnails(List<ProjectMeta> projects) async {
@@ -126,8 +146,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
         await Future<void>.delayed(const Duration(milliseconds: 24));
         if (!mounted) return;
 
-        final ProjectMeta? updated =
-            await widget.repository.ensureThumbnailFromSavedState(meta.id);
+        final ProjectMeta? updated = await widget.repository
+            .ensureThumbnailFromSavedState(meta.id);
         if (!mounted || updated == null) continue;
 
         final int idx = _projects.indexWhere((p) => p.id == updated.id);
@@ -159,9 +179,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
           'heavy_monster_stomp',
           'shape_morphing',
         ];
-        final Map<String, TemplateModel> byId = {
-          for (final t in all) t.id: t,
-        };
+        final Map<String, TemplateModel> byId = {for (final t in all) t.id: t};
         _featuredTemplates = [
           for (final id in ids)
             if (byId.containsKey(id)) byId[id]!,
@@ -179,18 +197,15 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
     final projectId = await Navigator.push<String>(
       context,
       MaterialPageRoute(
-        builder: (context) => CreateProjectScreen(
-          repository: widget.repository,
-        ),
+        builder: (context) =>
+            CreateProjectScreen(repository: widget.repository),
       ),
     );
     if (projectId != null && mounted) {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => EditorScreen(
-            projectId: projectId,
-          ),
+          builder: (context) => EditorScreen(projectId: projectId),
         ),
       );
       if (mounted) {
@@ -218,9 +233,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => EditorScreen(
-            projectId: project.id,
-          ),
+          builder: (context) => EditorScreen(projectId: project.id),
         ),
       );
       if (mounted) {
@@ -234,7 +247,18 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
 
   Future<void> _openTutorial(TemplateModel template) async {
     AnalyticsService.instance.logTutorialViewed(tutorialTitle: template.name);
-    await AdManager.showTutorialInterstitialIfEnabled();
+    final access = TutorialAccessService.instance;
+    // Locked lesson (non-Russian users): straight to the Pro screen; open the
+    // lesson only if they got Pro there.
+    if (access.isLocked(template) && !StoreRegionService.instance.isRussianUser) {
+      final bool unlocked =
+          await TutorialUnlockSheet.requestAccess(context, template);
+      if (!unlocked || !mounted) return;
+    }
+    // Locked lessons get the Pro/ad offer instead: no extra interstitial.
+    if (!access.isLocked(template)) {
+      await AdManager.showTutorialInterstitialIfEnabled();
+    }
     if (!mounted) return;
     final projectId = await Navigator.push<String>(
       context,
@@ -249,9 +273,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => EditorScreen(
-            projectId: projectId,
-          ),
+          builder: (context) => EditorScreen(projectId: projectId),
         ),
       );
       if (mounted) {
@@ -271,18 +293,14 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
     final projectId = await Navigator.push<String>(
       context,
       MaterialPageRoute(
-        builder: (context) => TemplatesScreen(
-          repository: widget.repository,
-        ),
+        builder: (context) => TemplatesScreen(repository: widget.repository),
       ),
     );
     if (projectId != null && mounted) {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => EditorScreen(
-            projectId: projectId,
-          ),
+          builder: (context) => EditorScreen(projectId: projectId),
         ),
       );
       if (mounted) {
@@ -388,32 +406,45 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
   Widget _buildHomeTab() {
     final recentProjects = _projects.take(4).toList();
 
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      color: ColorConstants.primary,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(left: 20.0, right: 20.0, top: 16.0, bottom: 96.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. Header Row (Brand Title + Get Pro + Info)
-            _buildHomeHeader(),
-            const SizedBox(height: 18),
-
-            // 2. Hero Quick-Create Banner
-            _buildHeroBanner(),
-            const SizedBox(height: 22),
-
-            // 3. Featured Tutorials & Academy Carousel
-            _buildFeaturedTutorialsSection(),
-            const SizedBox(height: 24),
-
-            // 4. Recent Projects Section
-            _buildRecentProjectsSection(recentProjects),
-          ],
+    return Column(
+      children: [
+        // 1. Header Row (Brand Title + Get Pro + Settings): fixed at the top,
+        // only the content below scrolls.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+          child: _buildHomeHeader(),
         ),
-      ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadData,
+            color: ColorConstants.primary,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(
+                left: 20.0,
+                right: 20.0,
+                top: 8.0,
+                bottom: 96.0,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 2. Hero Quick-Create Banner
+                  _buildHeroBanner(),
+                  const SizedBox(height: 22),
+
+                  // 3. Featured Tutorials & Academy Carousel
+                  _buildFeaturedTutorialsSection(),
+                  const SizedBox(height: 24),
+
+                  // 4. Recent Projects Section
+                  _buildRecentProjectsSection(recentProjects),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -443,10 +474,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                   ShaderMask(
                     shaderCallback: (bounds) {
                       return const LinearGradient(
-                        colors: [
-                          ColorConstants.primary,
-                          Color(0xFFFFB038),
-                        ],
+                        colors: [ColorConstants.primary, Color(0xFFFFB038)],
                       ).createShader(bounds);
                     },
                     child: const Text(
@@ -502,14 +530,11 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
             );
           },
           child: Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: Colors.grey.shade200,
-                width: 1.2,
-              ),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.grey.shade200, width: 1.2),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.04),
@@ -534,11 +559,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
       width: double.infinity,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [
-            Color(0xFFFF9318),
-            Color(0xFFFF7A1A),
-            Color(0xFFFF5E28),
-          ],
+          colors: [Color(0xFFFF9318), Color(0xFFFF7A1A), Color(0xFFFF5E28)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -598,7 +619,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.white.withValues(alpha: 0.22),
                               borderRadius: BorderRadius.circular(8),
@@ -662,7 +686,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                     GestureDetector(
                       onTap: _createNewProject,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(16),
@@ -701,7 +728,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                     GestureDetector(
                       onTap: _openTemplatesLibrary,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.20),
                           borderRadius: BorderRadius.circular(16),
@@ -767,7 +797,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
             GestureDetector(
               onTap: () => _openTemplatesLibrary(showAd: false),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: ColorConstants.primary.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(12),
@@ -878,11 +911,17 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                 fit: StackFit.expand,
                 children: [
                   ClipRRect(
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(19),
+                    ),
                     child: TutorialLivePreview(
                       canvases: canvases,
                       placeholder: const Center(
-                        child: Icon(Icons.motion_photos_on_rounded, color: ColorConstants.primary, size: 36),
+                        child: Icon(
+                          Icons.motion_photos_on_rounded,
+                          color: ColorConstants.primary,
+                          size: 36,
+                        ),
                       ),
                     ),
                   ),
@@ -892,13 +931,18 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                     top: 8,
                     start: 8,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.65),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        context.tr('framesCount', {'count': '${template.frameCount}'}),
+                        context.tr('framesCount', {
+                          'count': '${template.frameCount}',
+                        }),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 9,
@@ -914,6 +958,14 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                     end: 8,
                     child: _buildDifficultyBadge(template.difficulty),
                   ),
+
+                  // Pro lock (iOS free users only)
+                  if (TutorialAccessService.instance.isLocked(template))
+                    const PositionedDirectional(
+                      bottom: 8,
+                      end: 8,
+                      child: TutorialLockBadge(),
+                    ),
                 ],
               ),
             ),
@@ -954,11 +1006,17 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                     ),
                     Row(
                       children: [
-                        const Icon(Icons.timer_outlined, size: 12, color: ColorConstants.primary),
+                        const Icon(
+                          Icons.timer_outlined,
+                          size: 12,
+                          color: ColorConstants.primary,
+                        ),
                         const SizedBox(width: 3),
                         Flexible(
                           child: Text(
-                            context.tr('minutesApprox', {'min': '${template.estimatedMinutes}'}),
+                            context.tr('minutesApprox', {
+                              'min': '${template.estimatedMinutes}',
+                            }),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1022,11 +1080,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
       ),
       child: Text(
         label,
-        style: TextStyle(
-          color: text,
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-        ),
+        style: TextStyle(color: text, fontSize: 9, fontWeight: FontWeight.w800),
       ),
     );
   }
@@ -1062,7 +1116,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                   });
                 },
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: ColorConstants.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(12),
@@ -1106,7 +1163,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                   : 2,
               crossAxisSpacing: 14,
               mainAxisSpacing: 14,
-              childAspectRatio: MediaQuery.of(context).size.shortestSide >= 600 ? 0.84 : 0.78,
+              childAspectRatio: MediaQuery.of(context).size.shortestSide >= 600
+                  ? 0.84
+                  : 0.78,
             ),
             itemBuilder: (context, index) {
               final project = recentProjects[index];
@@ -1130,8 +1189,12 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
     final filteredProjects = _projectSearchQuery.trim().isEmpty
         ? _projects
         : _projects
-            .where((p) => p.title.toLowerCase().contains(_projectSearchQuery.toLowerCase()))
-            .toList();
+              .where(
+                (p) => p.title.toLowerCase().contains(
+                  _projectSearchQuery.toLowerCase(),
+                ),
+              )
+              .toList();
 
     return Padding(
       padding: const EdgeInsets.only(left: 20.0, right: 20.0, top: 16.0),
@@ -1155,7 +1218,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    context.tr('animationsInStudio', {'count': '${_projects.length}'}),
+                    context.tr('animationsInStudio', {
+                      'count': '${_projects.length}',
+                    }),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -1169,7 +1234,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
               GestureDetector(
                 onTap: _createNewProject,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
                   decoration: BoxDecoration(
                     color: ColorConstants.primary,
                     borderRadius: BorderRadius.circular(14),
@@ -1223,14 +1291,19 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
               },
               decoration: InputDecoration(
                 hintText: context.tr('searchProjects'),
-                hintStyle: TextStyle(
-                  color: Colors.grey.shade400,
-                  fontSize: 13,
+                hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 13),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: ColorConstants.mediumText,
+                  size: 20,
                 ),
-                prefixIcon: const Icon(Icons.search_rounded, color: ColorConstants.mediumText, size: 20),
                 suffixIcon: _projectSearchQuery.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear_rounded, size: 16, color: Colors.grey),
+                        icon: const Icon(
+                          Icons.clear_rounded,
+                          size: 16,
+                          color: Colors.grey,
+                        ),
                         onPressed: () {
                           _projectSearchController.clear();
                           setState(() => _projectSearchQuery = '');
@@ -1238,7 +1311,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                       )
                     : null,
                 border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 16,
+                ),
               ),
             ),
           ),
@@ -1261,12 +1337,16 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                       padding: const EdgeInsets.only(bottom: 96),
                       itemCount: filteredProjects.length,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: MediaQuery.of(context).size.shortestSide >= 600
+                        crossAxisCount:
+                            MediaQuery.of(context).size.shortestSide >= 600
                             ? (MediaQuery.of(context).size.width >= 900 ? 4 : 3)
                             : 2,
                         crossAxisSpacing: 14,
                         mainAxisSpacing: 14,
-                        childAspectRatio: MediaQuery.of(context).size.shortestSide >= 600 ? 0.84 : 0.78,
+                        childAspectRatio:
+                            MediaQuery.of(context).size.shortestSide >= 600
+                            ? 0.84
+                            : 0.78,
                       ),
                       itemBuilder: (context, index) {
                         final project = filteredProjects[index];
@@ -1313,7 +1393,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                 ),
                 child: Center(
                   child: Icon(
-                    isSearching ? Icons.search_off_rounded : Icons.folder_open_outlined,
+                    isSearching
+                        ? Icons.search_off_rounded
+                        : Icons.folder_open_outlined,
                     color: const Color(0xFFFFB054),
                     size: 34,
                   ),
@@ -1321,7 +1403,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
               ),
               const SizedBox(height: 16),
               Text(
-                isSearching ? context.tr('noMatchingProjects') : context.tr('noProjectsYet'),
+                isSearching
+                    ? context.tr('noMatchingProjects')
+                    : context.tr('noProjectsYet'),
                 style: const TextStyle(
                   color: ColorConstants.darkText,
                   fontSize: 16,
@@ -1345,7 +1429,11 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                 const SizedBox(height: 16),
                 ElevatedButton.icon(
                   onPressed: _createNewProject,
-                  icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
+                  icon: const Icon(
+                    Icons.add_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
                   label: Text(
                     context.tr('createAnimation'),
                     style: const TextStyle(
@@ -1357,7 +1445,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> with RouteAware
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0F172A),
                     elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 10,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -1429,7 +1520,9 @@ class CurvedScoopBottomNavBar extends StatelessWidget {
                 // Left Tab (Home)
                 Expanded(
                   child: _buildNavItem(
-                    icon: currentTab == 0 ? Icons.home_rounded : Icons.home_outlined,
+                    icon: currentTab == 0
+                        ? Icons.home_rounded
+                        : Icons.home_outlined,
                     label: context.tr('homeTab'),
                     isSelected: currentTab == 0,
                     onTap: () => onTabSelected(0),
@@ -1442,7 +1535,9 @@ class CurvedScoopBottomNavBar extends StatelessWidget {
                 // Right Tab (Projects)
                 Expanded(
                   child: _buildNavItem(
-                    icon: currentTab == 1 ? Icons.folder_rounded : Icons.folder_outlined,
+                    icon: currentTab == 1
+                        ? Icons.folder_rounded
+                        : Icons.folder_outlined,
                     label: context.tr('projectsTab'),
                     isSelected: currentTab == 1,
                     onTap: () => onTabSelected(1),
@@ -1485,11 +1580,7 @@ class CurvedScoopBottomNavBar extends StatelessWidget {
                   ],
                 ),
                 child: const Center(
-                  child: Icon(
-                    Icons.add_rounded,
-                    color: Colors.white,
-                    size: 30,
-                  ),
+                  child: Icon(Icons.add_rounded, color: Colors.white, size: 30),
                 ),
               ),
             ),
@@ -1505,7 +1596,9 @@ class CurvedScoopBottomNavBar extends StatelessWidget {
     required bool isSelected,
     required VoidCallback onTap,
   }) {
-    final Color itemColor = isSelected ? ColorConstants.primary : ColorConstants.un_select_color;
+    final Color itemColor = isSelected
+        ? ColorConstants.primary
+        : ColorConstants.un_select_color;
 
     return InkWell(
       onTap: onTap,
@@ -1514,11 +1607,7 @@ class CurvedScoopBottomNavBar extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            icon,
-            size: 25,
-            color: itemColor,
-          ),
+          Icon(icon, size: 25, color: itemColor),
           const SizedBox(height: 3),
           Text(
             label,
@@ -1570,18 +1659,10 @@ class _CurvedScoopPainter extends CustomPainter {
     path.lineTo(x1, 0);
 
     // Smooth entrance into scoop
-    path.cubicTo(
-      cX - rScoop, 0,
-      cX - rScoop + 6, dScoop,
-      cX, dScoop,
-    );
+    path.cubicTo(cX - rScoop, 0, cX - rScoop + 6, dScoop, cX, dScoop);
 
     // Smooth exit from scoop
-    path.cubicTo(
-      cX + rScoop - 6, dScoop,
-      cX + rScoop, 0,
-      x2, 0,
-    );
+    path.cubicTo(cX + rScoop - 6, dScoop, cX + rScoop, 0, x2, 0);
 
     path.lineTo(w - rCorner, 0);
     path.quadraticBezierTo(w, 0, w, rCorner);
@@ -1620,5 +1701,3 @@ class _CurvedScoopPainter extends CustomPainter {
         oldDelegate.borderColor != borderColor;
   }
 }
-
-

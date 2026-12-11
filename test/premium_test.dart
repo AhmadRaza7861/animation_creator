@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:dummy/core/localization/app_localizations.dart';
 import 'package:dummy/core/localization/translations/en_translations.dart';
 import 'package:dummy/core/localization/translations/translations.dart';
@@ -7,6 +8,7 @@ import 'package:dummy/features/premium/domain/premium_state.dart';
 import 'package:dummy/features/premium/presentation/providers/premium_provider.dart';
 import 'package:dummy/features/premium/presentation/screens/premium_screen.dart';
 import 'package:dummy/features/premium/presentation/widgets/animated_pro_button.dart';
+import 'package:dummy/features/premium/presentation/widgets/premium_hero_stage.dart';
 import 'package:dummy/features/projects/data/project_repository.dart';
 import 'package:dummy/features/projects/presentation/screens/projects_screen.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +25,12 @@ class FakeRevenueCatService extends RevenueCatService {
   bool restoreHasPro = false;
   CustomerInfo currentCustomerInfo;
   Offerings offeringsToReturn;
+
+  /// App Store answer for trial eligibility (default: new user, eligible).
+  IntroEligibilityStatus trialStatus =
+      IntroEligibilityStatus.introEligibilityStatusEligible;
+  bool eligibilityThrows = false;
+  bool purchaseStartsTrial = false;
 
   int configureCalls = 0;
   int purchaseCalls = 0;
@@ -60,8 +68,18 @@ class FakeRevenueCatService extends RevenueCatService {
         message: 'User cancelled',
       );
     }
-    currentCustomerInfo = _proCustomerInfo();
+    currentCustomerInfo = _proCustomerInfo(
+      periodType: purchaseStartsTrial ? PeriodType.trial : PeriodType.normal,
+    );
     return currentCustomerInfo;
+  }
+
+  @override
+  Future<Map<String, IntroEligibilityStatus>> checkTrialEligibility(
+    List<String> productIds,
+  ) async {
+    if (eligibilityThrows) throw PlatformException(code: 'store');
+    return {for (final id in productIds) id: trialStatus};
   }
 
   @override
@@ -94,17 +112,22 @@ CustomerInfo _emptyCustomerInfo() {
   );
 }
 
-CustomerInfo _proCustomerInfo({String entitlementKey = 'pro'}) {
-  const entitlement = EntitlementInfo(
+CustomerInfo _proCustomerInfo({
+  String entitlementKey = 'pro',
+  PeriodType periodType = PeriodType.normal,
+  bool willRenew = true,
+}) {
+  final entitlement = EntitlementInfo(
     'pro',
     true,
-    true,
+    willRenew,
     '2026-12-01T00:00:00Z',
     '2026-12-01T00:00:00Z',
     'clipax_pro_yearly',
     true,
     store: Store.appStore,
-    periodType: PeriodType.normal,
+    periodType: periodType,
+    expirationDate: '2027-03-15T12:00:00Z',
   );
   return CustomerInfo(
     EntitlementInfos({entitlementKey: entitlement}, {entitlementKey: entitlement}),
@@ -346,6 +369,243 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1200));
 
       expect(fakeService.purchaseCalls, 1);
+    });
+
+    /// Lets real async work (the Pro status cache file) finish, then
+    /// rebuilds. Never pump inside runAsync: that deadlocks the test.
+    Future<void> settleUntil(WidgetTester tester, Finder done) async {
+      for (int i = 0; i < 60 && done.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    Future<void> openPaywall(
+      WidgetTester tester,
+      FakeRevenueCatService fake, {
+      Finder? until,
+    }) async {
+      await tester.pumpWidget(_wrapWithApp(const PremiumScreen(), fake));
+      await tester.pump();
+      await settleUntil(tester, until ?? find.text(r'$29.99'));
+    }
+
+    testWidgets('Eligible user: yearly shows 3-day trial, price after trial and no-payment line', (tester) async {
+      final fake = FakeRevenueCatService();
+      await openPaywall(tester, fake);
+
+      expect(find.text('3 DAYS FREE'), findsOneWidget);
+      expect(find.text(r'3 days free, then $29.99/year'), findsOneWidget);
+      expect(find.text('Start Free Trial'), findsOneWidget);
+      expect(find.text('No payment due today'), findsOneWidget);
+      expect(
+        find.textContaining(r'3-day free trial, then $29.99/year'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('User who already used the trial sees no trial anywhere', (tester) async {
+      final fake = FakeRevenueCatService()
+        ..trialStatus = IntroEligibilityStatus.introEligibilityStatusIneligible;
+      await openPaywall(tester, fake);
+
+      expect(find.text('3 DAYS FREE'), findsNothing);
+      expect(find.textContaining('days free'), findsNothing);
+      expect(find.text('Start Free Trial'), findsNothing);
+      expect(find.text('No payment due today'), findsNothing);
+      expect(find.text('Unlock Clipax Pro'), findsOneWidget);
+      expect(find.text('Billed annually · Best creator value'), findsOneWidget);
+      expect(
+        find.text(r'Auto-renews at $29.99/year. Cancel anytime in App Store Settings.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Unknown eligibility or a failed check never promises a trial', (tester) async {
+      for (final fake in [
+        FakeRevenueCatService()
+          ..trialStatus = IntroEligibilityStatus.introEligibilityStatusUnknown,
+        FakeRevenueCatService()..eligibilityThrows = true,
+      ]) {
+        await openPaywall(tester, fake);
+        expect(find.text('3 DAYS FREE'), findsNothing);
+        expect(find.text('Start Free Trial'), findsNothing);
+        // Plans still load normally.
+        expect(find.text(r'$29.99'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('Monthly plan without trial switches CTA and disclosure back to normal', (tester) async {
+      final fake = FakeRevenueCatService();
+      await openPaywall(tester, fake);
+      expect(find.text('Start Free Trial'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Monthly Plan'));
+      await tester.tap(find.text('Monthly Plan'));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Unlock Clipax Pro'), findsOneWidget);
+      expect(find.text('No payment due today'), findsNothing);
+      expect(
+        find.text(r'Auto-renews at $4.99/month. Cancel anytime in App Store Settings.'),
+        findsOneWidget,
+      );
+      // Yearly card still advertises its trial.
+      expect(find.text('3 DAYS FREE'), findsOneWidget);
+    });
+
+    testWidgets('Starting the trial shows the trial message and trial end date', (tester) async {
+      final fake = FakeRevenueCatService()..purchaseStartsTrial = true;
+      await openPaywall(tester, fake);
+
+      await tester.tap(find.text('Start Free Trial'));
+      await tester.pump();
+      await settleUntil(
+        tester,
+        find.text('Your free trial has started! All Pro features are unlocked.'),
+      );
+
+      expect(fake.purchaseCalls, 1);
+      expect(
+        find.text('Your free trial has started! All Pro features are unlocked.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Free trial active · ends'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('Pro subscriber sees renewal date, cancelled one sees access-until date', (tester) async {
+      final renewing = FakeRevenueCatService(initialInfo: _proCustomerInfo());
+      await openPaywall(tester, renewing, until: find.textContaining('Renews on'));
+      expect(find.textContaining('Renews on'), findsOneWidget);
+      expect(find.text('Start Free Trial'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+
+      final cancelled = FakeRevenueCatService(
+        initialInfo: _proCustomerInfo(willRenew: false),
+      );
+      await openPaywall(
+        tester,
+        cancelled,
+        until: find.textContaining('Pro access until'),
+      );
+      expect(find.textContaining('Pro access until'), findsOneWidget);
+    });
+
+    test('Restore that finds no Pro re-checks trial eligibility', () async {
+      final fake = FakeRevenueCatService();
+      final container = ProviderContainer(
+        overrides: [revenueCatServiceProvider.overrideWithValue(fake)],
+      );
+      addTearDown(container.dispose);
+      await container.read(premiumProvider.notifier).initialize();
+
+      final yearly = container.read(premiumProvider).packages.first;
+      expect(container.read(premiumProvider).freeTrialFor(yearly), isNotNull);
+
+      fake.trialStatus = IntroEligibilityStatus.introEligibilityStatusIneligible;
+      await container.read(premiumProvider.notifier).restorePurchases();
+      expect(container.read(premiumProvider).freeTrialFor(yearly), isNull);
+    });
+
+    // Real font metrics: the default test font is far wider than the
+    // phone's system font and would make every layout look too tall.
+    setUpAll(() async {
+      final String fonts =
+          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+      final loader = FontLoader('Roboto');
+      for (final w in ['Regular', 'Medium', 'Bold', 'Black']) {
+        final file = File('$fonts/Roboto-$w.ttf');
+        if (file.existsSync()) {
+          loader.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+        }
+      }
+      await loader.load();
+    });
+
+    // Real phone sizes (logical px) with their safe-area insets.
+    const phones = <String, List<double>>{
+      'iPhone 15 (393x852)': [393, 852, 59, 34],
+      'iPhone 15 Pro Max (430x932)': [430, 932, 59, 34],
+      'iPhone SE (375x667)': [375, 667, 20, 0],
+      'iPhone 13 mini (375x812)': [375, 812, 50, 34],
+      'small Android (360x640)': [360, 640, 24, 0],
+    };
+    for (final entry in phones.entries) {
+      testWidgets('Paywall fits on one screen without scrolling: ${entry.key}', (tester) async {
+        final v = entry.value;
+        tester.view.devicePixelRatio = 3;
+        tester.view.physicalSize = Size(v[0] * 3, v[1] * 3);
+        tester.view.padding = FakeViewPadding(top: v[2] * 3, bottom: v[3] * 3);
+        addTearDown(tester.view.reset);
+
+        await openPaywall(tester, FakeRevenueCatService());
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(
+            of: find.byType(PremiumScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        final double extra = scrollable.position.maxScrollExtent;
+
+        final cta = tester.getRect(find.text('Start Free Trial'));
+        final monthly = tester.getRect(find.text('Monthly Plan'));
+        final heroFinder = find.byType(PremiumHeroStage);
+        final double hero = heroFinder.evaluate().isEmpty
+            ? 0
+            : tester.getRect(heroFinder).height;
+        // ignore: avoid_print
+        print('${entry.key}: scroll=$extra hero=${hero.toStringAsFixed(0)} '
+            'monthlyBottom=${monthly.bottom.toStringAsFixed(0)} ctaTop=${cta.top.toStringAsFixed(0)}');
+
+        expect(extra, 0, reason: 'everything fits, nothing to scroll');
+        expect(monthly.bottom, lessThan(cta.top), reason: 'both plans fully visible above the button');
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    testWidgets('Very small phone (320x568) scrolls the plans, button stays visible', (tester) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(320 * 2, 568 * 2);
+      tester.view.padding = const FakeViewPadding(top: 20 * 2);
+      addTearDown(tester.view.reset);
+
+      await openPaywall(tester, FakeRevenueCatService());
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      final scrollable = tester.state<ScrollableState>(find.byType(Scrollable).first);
+      expect(scrollable.position.maxScrollExtent, greaterThan(0));
+      expect(find.byType(PremiumHeroStage), findsNothing, reason: 'hero hidden first');
+      await tester.dragUntilVisible(
+        find.text('Monthly Plan'),
+        find.byType(CustomScrollView),
+        const Offset(0, -150),
+      );
+      final cta = tester.getRect(find.text('Start Free Trial'));
+      expect(cta.bottom, lessThan(568), reason: 'button pinned on screen');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Very large text still works: scrolls instead of overflowing', (tester) async {
+      tester.view.devicePixelRatio = 3;
+      tester.view.physicalSize = const Size(375 * 3, 667 * 3);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await openPaywall(tester, FakeRevenueCatService());
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      await tester.dragUntilVisible(
+        find.text('Monthly Plan'),
+        find.byType(CustomScrollView),
+        const Offset(0, -200),
+      );
+      expect(find.text('Start Free Trial'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('ProjectsScreen Home header renders AnimatedProButton and opens PremiumScreen', (tester) async {

@@ -111,10 +111,14 @@ class PurchaseOutcome {
   final bool isPro;
   final String? message;
 
+  /// True when the purchase started a free trial (per the App Store receipt).
+  final bool startedTrial;
+
   const PurchaseOutcome({
     required this.status,
     this.isPro = false,
     this.message,
+    this.startedTrial = false,
   });
 
   bool get isSuccess => status == PurchaseOutcomeStatus.success;
@@ -131,6 +135,10 @@ class PremiumState {
   final String? offeringsError;
   final CustomerInfo? customerInfo;
 
+  /// App Store trial / intro-offer eligibility per store product id.
+  /// Missing entry = not checked or unknown, so no trial is shown.
+  final Map<String, IntroEligibilityStatus> introEligibility;
+
   const PremiumState({
     required this.isPro,
     required this.isConfigured,
@@ -141,6 +149,7 @@ class PremiumState {
     required this.packages,
     required this.offeringsError,
     required this.customerInfo,
+    this.introEligibility = const {},
   });
 
   factory PremiumState.initial({bool cachedIsPro = false}) {
@@ -158,6 +167,35 @@ class PremiumState {
   }
 
   bool get isBusy => isPurchasing || isRestoring;
+
+  /// The free trial this user will really get for [pkg], or null.
+  ///
+  /// Shown only when the product has a free intro offer AND the App Store
+  /// confirmed this Apple ID is still eligible. Ineligible, unknown or
+  /// not-yet-checked all return null, so the paywall never promises a trial
+  /// the user would not receive.
+  IntroductoryPrice? freeTrialFor(Package? pkg) {
+    if (pkg == null) return null;
+    final IntroductoryPrice? intro = pkg.storeProduct.introductoryPrice;
+    if (intro == null || intro.price > 0) return null;
+    if (intro.periodNumberOfUnits <= 0) return null;
+    final status = introEligibility[pkg.storeProduct.identifier];
+    if (status != IntroEligibilityStatus.introEligibilityStatusEligible) {
+      return null;
+    }
+    return intro;
+  }
+
+  /// The Pro entitlement currently unlocking the app, if any.
+  EntitlementInfo? get activeEntitlement {
+    final info = customerInfo;
+    if (info == null) return null;
+    final EntitlementInfo? pro = info.entitlements.all['pro'];
+    if (pro != null && pro.isActive) return pro;
+    return info.entitlements.active.isEmpty
+        ? null
+        : info.entitlements.active.values.first;
+  }
 
   Package? get selectedPackage {
     if (packages.isEmpty) return null;
@@ -249,6 +287,7 @@ class PremiumState {
     String? offeringsError,
     bool clearOfferingsError = false,
     CustomerInfo? customerInfo,
+    Map<String, IntroEligibilityStatus>? introEligibility,
   }) {
     return PremiumState(
       isPro: isPro ?? this.isPro,
@@ -261,6 +300,7 @@ class PremiumState {
       offeringsError:
           clearOfferingsError ? null : (offeringsError ?? this.offeringsError),
       customerInfo: customerInfo ?? this.customerInfo,
+      introEligibility: introEligibility ?? this.introEligibility,
     );
   }
 }
