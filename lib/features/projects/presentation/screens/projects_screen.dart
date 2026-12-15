@@ -514,12 +514,14 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen>
         ),
         const SizedBox(width: 10),
 
-        // Beast Animated Pro Button
-        AnimatedProButton(
-          isPro: isPro,
-          onTap: () => PremiumScreen.show(context),
-        ),
-        const SizedBox(width: 8),
+        // Pro button: only for free users (Pro users don't need an upsell).
+        if (!isPro) ...[
+          AnimatedProButton(
+            isPro: isPro,
+            onTap: () => PremiumScreen.show(context),
+          ),
+          const SizedBox(width: 8),
+        ],
 
         // Settings Button
         GestureDetector(

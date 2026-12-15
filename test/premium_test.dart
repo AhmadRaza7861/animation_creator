@@ -627,5 +627,23 @@ void main() {
 
       expect(find.byType(PremiumScreen), findsOneWidget);
     });
+
+    testWidgets('ProjectsScreen Home header hides the Pro button for Pro users', (tester) async {
+      // Like main.dart: the saved Pro status is loaded before the UI starts.
+      PremiumCacheService.setMemoryCacheForTest(true);
+      final fakeService = FakeRevenueCatService(initialInfo: _proCustomerInfo());
+
+      await tester.pumpWidget(
+        _wrapWithApp(
+          ProjectsScreen(repository: ProjectRepository()),
+          fakeService,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(AnimatedProButton), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }

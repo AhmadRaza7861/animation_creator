@@ -22,6 +22,7 @@ import 'features/premium/data/store_region_service.dart';
 import 'features/projects/data/project_repository.dart';
 import 'features/templates/data/tutorial_access_service.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
+import 'package_code/src/paint_contents/paper_tooth.dart';
 import 'services/addHelper/ad_maniget.dart';
 import 'utils/theme/customThems/app_bar_theme.dart';
 
@@ -102,6 +103,10 @@ void main() async {
       ),
     ),
   );
+
+  // Build the pencil paper texture on a background isolate right away, so
+  // it is ready long before the first pencil stroke.
+  PaperTooth.warmUp();
 }
 
 int _reportedErrorCount = 0;

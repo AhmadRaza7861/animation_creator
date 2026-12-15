@@ -25,6 +25,7 @@ import '../screens/font_selection_screen.dart';
 import 'sticker_widgets/text_sticker_widget.dart';
 import 'sticker_widgets/shape_sticker_widget.dart';
 import 'auto_between_sheet.dart';
+import 'select_tool_lock.dart';
 
 class ToolbarPanel extends ConsumerStatefulWidget {
   final String? projectId;
@@ -369,12 +370,22 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                     label: context.tr('select'),
                     svgAsset: AssetConstants.select_icon,
                     isSelected: controller.activeCategory == 'Select',
-                    onTap: () {
+                    // Rebuild when Pro status changes; lock dot for free iOS.
+                    showProLock: ref.watch(
+                          premiumProvider.select((s) => s.isPro),
+                        ) ==
+                            false &&
+                        ProFeatureGate.isSelectToolLocked,
+                    onTap: () async {
+                      if (!await SelectToolLock.requestAccess(context)) return;
+                      if (!mounted) return;
                       if (controller.activeSticker != null) {
                         controller.stampActiveSticker();
                       }
                       controller.activeCategory = 'Select';
                       controller.drawingController.setPaintContent(EmptyContent());
+                      // Redraw so the lock dot goes away after an unlock.
+                      setState(() {});
                     },
                   ),
 
@@ -532,41 +543,41 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (svgAsset != null)
-              SvgPicture.asset(
-                svgAsset,
-                width: 22,
-                height: 22,
-                colorFilter: ColorFilter.mode(displayColor, BlendMode.srcIn),
-              )
-            else if (icon != null)
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                if (svgAsset != null)
+                  SvgPicture.asset(
+                    svgAsset,
+                    width: 22,
+                    height: 22,
+                    colorFilter: ColorFilter.mode(displayColor, BlendMode.srcIn),
+                  )
+                else if (icon != null)
                   Icon(icon, color: displayColor, size: 22),
-                  if (showProLock)
-                    Positioned(
-                      right: -6,
-                      top: -4,
-                      child: Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFFFB038), Color(0xFFFF5E28)],
-                          ),
-                          border: Border.all(color: Colors.white, width: 1.5),
+                if (showProLock)
+                  Positioned(
+                    right: -6,
+                    top: -4,
+                    child: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFFFFB038), Color(0xFFFF5E28)],
                         ),
-                        child: const Icon(
-                          Icons.lock_rounded,
-                          size: 8,
-                          color: Colors.white,
-                        ),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: const Icon(
+                        Icons.lock_rounded,
+                        size: 8,
+                        color: Colors.white,
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 3),
             Text(
               label,

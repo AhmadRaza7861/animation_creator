@@ -8,6 +8,8 @@ import '../../../../package_code/src/helper/ex_value_builder.dart';
 import '../../../../package_code/src/paint_contents/brush_cache.dart';
 import '../../../../package_code/src/paint_contents/brush_stamps.dart';
 import '../controllers/editor_controller.dart';
+import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/presentation/widgets/pro_paywall.dart';
 
 /// Tip item representation for vector kinds or bitmap stamps
 class TipItem {
@@ -582,7 +584,25 @@ class _BrushTipStudioScreenState extends State<BrushTipStudioScreen> {
     }
   }
 
-  void _applyAndClose() {
+  bool _isApplying = false;
+
+  Future<void> _applyAndClose() async {
+    if (_isApplying) return;
+    // iOS free users (not Russian): Pro screen first; apply only if bought.
+    if (ProFeatureGate.isBrushStudioLocked) {
+      _isApplying = true;
+      final bool unlocked = await ProPaywall.request(
+        context,
+        feature: 'brush_tip',
+        isLocked: () => ProFeatureGate.isBrushStudioLocked,
+      );
+      _isApplying = false;
+      if (!mounted) return;
+      if (!unlocked) {
+        setState(() {}); // refresh the lock icon
+        return;
+      }
+    }
     if (_tipGridScrollController.hasClients) {
       _lastGridScrollOffset = _tipGridScrollController.offset;
     }
@@ -1318,7 +1338,12 @@ class _BrushTipStudioScreenState extends State<BrushTipStudioScreen> {
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             ),
-            icon: const Icon(Icons.check_rounded, size: 18),
+            icon: Icon(
+              ProFeatureGate.isBrushStudioLocked
+                  ? Icons.lock_rounded
+                  : Icons.check_rounded,
+              size: 18,
+            ),
             label: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(

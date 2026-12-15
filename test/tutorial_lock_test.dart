@@ -30,7 +30,7 @@ void main() {
     );
   }
 
-  /// First Medium/Master tutorial that is not the first of its category.
+  /// First tutorial that is not free.
   String firstLockedId() => TutorialsData.definitions
       .firstWhere((d) => !TutorialAccessService.freeTutorialIds.contains(d.id))
       .id;
@@ -50,30 +50,21 @@ void main() {
   });
 
   group('Which tutorials are free', () {
-    test('every Beginner tutorial is free', () {
-      for (final d in TutorialsData.definitions) {
-        if (d.difficulty == TutorialDifficulty.beginner) {
-          expect(access.isLockedId(d.id), isFalse, reason: d.id);
-        }
+    test('only the first 2 Beginner tutorials are free', () {
+      final beginners = TutorialsData.definitions
+          .where((d) => d.difficulty == TutorialDifficulty.beginner)
+          .toList();
+      expect(access.isLockedId(beginners[0].id), isFalse, reason: beginners[0].id);
+      expect(access.isLockedId(beginners[1].id), isFalse, reason: beginners[1].id);
+      for (final d in beginners.skip(2)) {
+        expect(access.isLockedId(d.id), isTrue, reason: d.id);
       }
+      expect(TutorialAccessService.freeTutorialIds, {'bouncing_ball', 'pendulum_swing'});
     });
 
-    test('the first tutorial of every category is free', () {
-      final seen = <String>{};
-      for (final d in TutorialsData.definitions) {
-        if (seen.add(d.category)) {
-          expect(access.isLockedId(d.id), isFalse, reason: '${d.category}: ${d.id}');
-        }
-      }
-    });
-
-    test('the other Medium/Master tutorials are locked', () {
+    test('every other tutorial is locked', () {
       final locked = TutorialsData.definitions.where((d) => access.isLockedId(d.id)).toList();
-      final free = TutorialsData.definitions.length - locked.length;
-      // ignore: avoid_print
-      print('free=$free locked=${locked.length} of ${TutorialsData.definitions.length}');
-      expect(locked, isNotEmpty);
-      expect(locked.every((d) => d.difficulty != TutorialDifficulty.beginner), isTrue);
+      expect(locked.length, TutorialsData.definitions.length - 2);
       expect(access.lockedCatalogCount, locked.length);
     });
   });

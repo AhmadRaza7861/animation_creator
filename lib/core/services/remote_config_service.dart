@@ -30,6 +30,14 @@ class RemoteConfigService {
   /// use) for free users. Set false in Firebase to make it free again.
   static const String keyAutoBetweenLockEnabled = 'auto_between_lock_enabled';
 
+  /// iOS only: the editor's Select tool needs Pro for free users (never
+  /// locked for Russian users). Set false to make it free again.
+  static const String keySelectToolLockEnabled = 'select_tool_lock_enabled';
+
+  /// iOS only: "Apply Brush" (Brush Studio) and "Apply Tip Shape" (Customize
+  /// Tip) need Pro for free users (never locked for Russian users).
+  static const String keyBrushStudioLockEnabled = 'brush_studio_lock_enabled';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -45,6 +53,8 @@ class RemoteConfigService {
   bool? _testIsRussian;
   bool? _testTutorialLockEnabled;
   bool? _testAutoBetweenLockEnabled;
+  bool? _testSelectToolLockEnabled;
+  bool? _testBrushStudioLockEnabled;
 
   @visibleForTesting
   void setTestValues({
@@ -60,6 +70,8 @@ class RemoteConfigService {
     bool? isRussian,
     bool? tutorialLockEnabled,
     bool? autoBetweenLockEnabled,
+    bool? selectToolLockEnabled,
+    bool? brushStudioLockEnabled,
   }) {
     _testIsShowAds = isShowAds;
     _testIsShowOpenAppAd = isShowOpenAppAd;
@@ -73,6 +85,8 @@ class RemoteConfigService {
     _testIsRussian = isRussian;
     _testTutorialLockEnabled = tutorialLockEnabled;
     _testAutoBetweenLockEnabled = autoBetweenLockEnabled;
+    _testSelectToolLockEnabled = selectToolLockEnabled;
+    _testBrushStudioLockEnabled = brushStudioLockEnabled;
   }
 
   @visibleForTesting
@@ -89,6 +103,8 @@ class RemoteConfigService {
     _testIsRussian = null;
     _testTutorialLockEnabled = null;
     _testAutoBetweenLockEnabled = null;
+    _testSelectToolLockEnabled = null;
+    _testBrushStudioLockEnabled = null;
   }
 
   FirebaseRemoteConfig? get _rc {
@@ -140,6 +156,8 @@ class RemoteConfigService {
           keyIsRussian: false,
           keyTutorialLockEnabled: true,
           keyAutoBetweenLockEnabled: true,
+          keySelectToolLockEnabled: true,
+          keyBrushStudioLockEnabled: true,
         });
         _defaultsApplied = true;
       }
@@ -185,6 +203,24 @@ class RemoteConfigService {
     final rc = _rc;
     if (rc == null) return true;
     return rc.getBool(keyAutoBetweenLockEnabled);
+  }
+
+  /// iOS Select tool lock switch. Defaults to ON when Firebase is
+  /// unavailable; turns off only when Remote Config explicitly says false.
+  bool get isSelectToolLockEnabled {
+    if (_testSelectToolLockEnabled != null) return _testSelectToolLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keySelectToolLockEnabled);
+  }
+
+  /// iOS Brush Studio / Customize Tip lock switch. Defaults to ON when
+  /// Firebase is unavailable; turns off only when Remote Config says false.
+  bool get isBrushStudioLockEnabled {
+    if (_testBrushStudioLockEnabled != null) return _testBrushStudioLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyBrushStudioLockEnabled);
   }
 
   /// Controls whether ads are shown anywhere in the app.

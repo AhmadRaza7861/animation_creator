@@ -529,11 +529,12 @@ class GradientLine extends FreehandLine {
 /// Draws the same stroke several times with jittered thin lines, producing a
 /// scratchy hand-sketched look.
 class SketchLine extends FreehandLine {
-  SketchLine({super.minPointDistance, this.passes = 4});
+  SketchLine({super.minPointDistance, this.passes = 4, this.style = 2});
 
   SketchLine.data({
     super.minPointDistance,
     this.passes = 4,
+    this.style = 2,
     required super.points,
     required super.paint,
   }) : super.data();
@@ -541,6 +542,8 @@ class SketchLine extends FreehandLine {
   factory SketchLine.fromJson(Map<String, dynamic> d) => SketchLine.data(
         minPointDistance: (d['minPointDistance'] ?? 2.0) as double,
         passes: (d['passes'] ?? 4) as int,
+        // Strokes saved before style 2 keep their original look.
+        style: (d['style'] as num?)?.toInt() ?? 1,
         points: (d['points'] as List<dynamic>)
             .map((dynamic e) => jsonToOffset(e as Map<String, dynamic>))
             .toList(),
@@ -550,12 +553,19 @@ class SketchLine extends FreehandLine {
   /// 重复描绘的道数 / Number of overlapping passes
   final int passes;
 
+  /// 1 = original jittered passes; 2 = smooth hand-wobbled strands.
+  final int style;
+
   @override
   String get contentType => 'SketchLine';
 
   @override
   void draw(Canvas canvas, Size size, bool deeper) {
     if (points.length < 2) {
+      return;
+    }
+    if (style >= 2) {
+      _drawStrands(canvas);
       return;
     }
 
@@ -604,14 +614,89 @@ class SketchLine extends FreehandLine {
     }
   }
 
+  /// Smooth noise in [-1, 1] (interpolated, so strands wobble, not zig-zag).
+  static double _wobble(int seed, double x, int ch) {
+    final int i = x.floor();
+    double t = x - i;
+    t = t * t * (3 - 2 * t);
+    final double a = _rand(seed, i, ch);
+    final double b = _rand(seed, i + 1, ch);
+    return a + (b - a) * t;
+  }
+
+  /// Style 2: a few thin pencil strands laid side by side across the stroke
+  /// width, each with a slow hand wobble and slightly different start/end,
+  /// like quick construction lines. Strands stay thin at every size; wider
+  /// brushes get more strands instead of thicker, jagged ones.
+  void _drawStrands(Canvas canvas) {
+    final double width = paint.strokeWidth;
+    final int seed = _seedOf(points);
+    final int strands = (2 + width / 6).round().clamp(passes.clamp(2, 4), 6);
+    final Paint pen = paint.copyWith(
+      style: PaintingStyle.stroke,
+      strokeWidth: (width * 0.12).clamp(0.6, 1.8),
+      strokeCap: StrokeCap.round,
+      strokeJoin: StrokeJoin.round,
+      color: paint.color.withValues(alpha: paint.color.a * 0.6),
+    );
+
+    // Dense enough that tight turns stay round at large sizes.
+    final double step = (width * 0.3).clamp(2.0, 4.0);
+    final cache = sampleSmooth(step);
+    final int fCount = cache.frozenCount;
+    final int n = fCount + cache.tailCount;
+    if (n < 2) return;
+    final double total = cache.totalLength;
+    final double band = width * 0.42;
+    final double amp = min(width * 0.16, 2.5) + 0.4;
+    final double waveLen = 26 + width * 1.5;
+
+    for (int k = 0; k < strands; k++) {
+      final double base =
+          strands == 1 ? 0 : (k / (strands - 1) * 2 - 1) * band * 0.85;
+      // Each strand starts a little late / ends a little early, like a hand.
+      // Capped so the line never lags far behind the finger while drawing.
+      final double trim = min(total * 0.06, width * 0.8 + 3);
+      final double startD = (_rand(seed, k, 41) + 1) / 2 * trim;
+      final double endD = total - (_rand(seed, k, 43) + 1) / 2 * trim;
+      final Path strand = Path();
+      bool started = false;
+      for (int j = 0; j < n; j++) {
+        final bool tail = j >= fCount;
+        final int idx = tail ? j - fCount : j;
+        final double d = tail ? cache.tailDistances[idx] : cache.distances[idx];
+        if (d < startD || d > endD) continue;
+        final double x = tail ? cache.tailXs[idx] : cache.xs[idx];
+        final double y = tail ? cache.tailYs[idx] : cache.ys[idx];
+        final double ang = tail ? cache.tailAngles[idx] : cache.angles[idx];
+        final double off = base + _wobble(seed, d / waveLen + k * 7.3, 50 + k) * amp;
+        // Tangent.angle is -atan2(dy, dx): normal is (sin, cos).
+        final double px = x + sin(ang) * off;
+        final double py = y + cos(ang) * off;
+        if (!started) {
+          strand.moveTo(px, py);
+          started = true;
+        } else {
+          strand.lineTo(px, py);
+        }
+      }
+      if (started) canvas.drawPath(strand, pen);
+    }
+  }
+
   @override
   SketchLine copy() => SketchLine.data(
         minPointDistance: minPointDistance,
         passes: passes,
+        style: style,
         points: List<Offset>.from(points),
         paint: paint.copyWith(),
       );
 
   @override
-  Map<String, dynamic> toContentJson() => <String, dynamic>{...baseJson(), 'passes': passes};
+  Map<String, dynamic> toContentJson() => <String, dynamic>{
+        ...baseJson(),
+        'passes': passes,
+        if (style >= 2) 'style': style,
+      };
 }

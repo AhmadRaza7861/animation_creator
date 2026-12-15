@@ -13,8 +13,8 @@ import 'tutorials_data.dart';
 /// Decides which tutorials are locked behind Clipax Pro (iOS only).
 ///
 /// Rules ("free to start, Pro to master"):
-/// - Free: every Beginner tutorial, plus the first tutorial of each category.
-/// - Locked: the remaining Medium/Master tutorials, for non-Pro iOS users.
+/// - Free: the first [freeBeginnerCount] Beginner tutorials only.
+/// - Locked: every other tutorial, for non-Pro iOS users.
 /// - A locked tutorial is opened for good by Pro, by watching a rewarded ad
 ///   (or when no ad is available), or if the user had already started it
 ///   before the lock existed (a saved project with the tutorial's name).
@@ -31,17 +31,15 @@ class TutorialAccessService extends ChangeNotifier {
   /// IDs that are free for everyone (computed once from the catalog order).
   static final Set<String> freeTutorialIds = _computeFreeIds();
 
+  /// How many Beginner tutorials (in catalog order) stay free.
+  static const int freeBeginnerCount = 2;
+
   static Set<String> _computeFreeIds() {
-    final Set<String> free = <String>{};
-    final Set<String> seenCategories = <String>{};
-    for (final def in TutorialsData.definitions) {
-      if (def.difficulty == TutorialDifficulty.beginner ||
-          seenCategories.add(def.category)) {
-        free.add(def.id);
-      }
-      seenCategories.add(def.category);
-    }
-    return free;
+    return TutorialsData.definitions
+        .where((def) => def.difficulty == TutorialDifficulty.beginner)
+        .take(freeBeginnerCount)
+        .map((def) => def.id)
+        .toSet();
   }
 
   final Set<String> _unlockedIds = <String>{};

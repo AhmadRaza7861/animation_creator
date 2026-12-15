@@ -10,6 +10,8 @@ import '../../../../package_code/src/drawing_bar/brush_presets.dart';
 import '../../../../package_code/src/drawing_bar/brush_preview_renderer.dart';
 import '../../../../package_code/src/paint_contents/brush_cache.dart';
 import 'brush_tip_studio_screen.dart';
+import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/presentation/widgets/pro_paywall.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/helper/ex_value_builder.dart';
 import '../controllers/editor_controller.dart';
@@ -211,6 +213,18 @@ class _BrushStudioScreenState extends State<BrushStudioScreen> {
     if (_isApplying) return;
     _isApplying = true;
     try {
+      // iOS free users (not Russian): Pro screen first; apply only if bought.
+      if (ProFeatureGate.isBrushStudioLocked) {
+        final bool unlocked = await ProPaywall.request(
+          context,
+          feature: 'brush_studio',
+          isLocked: () => ProFeatureGate.isBrushStudioLocked,
+        );
+        if (!unlocked || !mounted) {
+          if (mounted) setState(() {}); // refresh the lock icon
+          return;
+        }
+      }
       if (_gridScrollController.hasClients) {
         _lastGridScrollOffset = _gridScrollController.offset;
       }
@@ -750,7 +764,12 @@ class _BrushStudioScreenState extends State<BrushStudioScreen> {
               ),
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             ),
-            icon: const Icon(Icons.check_rounded, size: 18),
+            icon: Icon(
+              ProFeatureGate.isBrushStudioLocked
+                  ? Icons.lock_rounded
+                  : Icons.check_rounded,
+              size: 18,
+            ),
             label: Text(
               context.tr('applyBrush'),
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
