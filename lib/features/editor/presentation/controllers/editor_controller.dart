@@ -863,9 +863,18 @@ class EditorController extends ChangeNotifier {
     }
   }
 
+  /// Canvas size the current frame's snapshot was last refreshed for.
+  Size? _lastConfigSnapshotSize;
+
   void _onDrawConfigChanged() {
     final Size? activeSize = drawingController.drawConfig.value.size;
     if (activeSize != null && !activeSize.isEmpty) {
+      // Brush settings (colour, width, smudge/blur strength…) also live in
+      // drawConfig and change on every slider tick. Only a canvas SIZE change
+      // affects the content snapshot; re-rendering it on each tick ran on
+      // Android's main thread and caused ANRs while dragging sliders.
+      final bool sizeChanged = activeSize != _lastConfigSnapshotSize;
+      _lastConfigSnapshotSize = activeSize;
       bool propagated = false;
       for (var controller in _canvases) {
         if (controller.drawConfig.value.size != activeSize) {
@@ -878,7 +887,9 @@ class EditorController extends ChangeNotifier {
         }
       }
 
-      if (_canvases.isNotEmpty && _currentIndex < _canvases.length) {
+      if ((sizeChanged || propagated) &&
+          _canvases.isNotEmpty &&
+          _currentIndex < _canvases.length) {
         _canvases[_currentIndex].updateSnapshot(includeBackground: false);
       }
       if (propagated) {
