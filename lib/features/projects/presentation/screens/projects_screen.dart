@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../../premium/presentation/widgets/launch_paywall.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../main.dart';
@@ -32,7 +33,15 @@ import '../../../settings/presentation/screens/settings_screen.dart';
 class ProjectsScreen extends ConsumerStatefulWidget {
   final ProjectRepository repository;
 
-  const ProjectsScreen({super.key, required this.repository});
+  /// True when arriving straight from the splash or onboarding: opens the
+  /// launch Pro screen once (see [LaunchPaywall]).
+  final bool showLaunchPaywall;
+
+  const ProjectsScreen({
+    super.key,
+    required this.repository,
+    this.showLaunchPaywall = false,
+  });
 
   @override
   ConsumerState<ProjectsScreen> createState() => _ProjectsScreenState();
@@ -58,6 +67,11 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen>
     AnalyticsService.instance.logScreenView(screenName: 'ProjectsScreen');
     _loadData();
     TutorialAccessService.instance.addListener(_onTutorialAccessChanged);
+    if (widget.showLaunchPaywall) {
+      Future<void>.delayed(LaunchPaywall.openDelay, () {
+        if (mounted) LaunchPaywall.maybeShow(context);
+      });
+    }
   }
 
   void _onTutorialAccessChanged() {

@@ -89,7 +89,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         pageBuilder: (context, animation, secondaryAnimation) =>
-            ProjectsScreen(repository: widget.repository),
+            ProjectsScreen(
+              repository: widget.repository,
+              showLaunchPaywall: true,
+            ),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           final curved = CurvedAnimation(
             parent: animation,

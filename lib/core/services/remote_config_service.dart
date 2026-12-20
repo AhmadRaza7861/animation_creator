@@ -38,6 +38,10 @@ class RemoteConfigService {
   /// Tip) need Pro for free users (never locked for Russian users).
   static const String keyBrushStudioLockEnabled = 'brush_studio_lock_enabled';
 
+  /// iOS only: open the Pro screen once per app launch, right after the
+  /// splash (or after onboarding). Never for Pro or Russian users.
+  static const String keyLaunchPaywallEnabled = 'launch_paywall_enabled';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -55,6 +59,7 @@ class RemoteConfigService {
   bool? _testAutoBetweenLockEnabled;
   bool? _testSelectToolLockEnabled;
   bool? _testBrushStudioLockEnabled;
+  bool? _testLaunchPaywallEnabled;
 
   @visibleForTesting
   void setTestValues({
@@ -72,6 +77,7 @@ class RemoteConfigService {
     bool? autoBetweenLockEnabled,
     bool? selectToolLockEnabled,
     bool? brushStudioLockEnabled,
+    bool? launchPaywallEnabled,
   }) {
     _testIsShowAds = isShowAds;
     _testIsShowOpenAppAd = isShowOpenAppAd;
@@ -87,6 +93,7 @@ class RemoteConfigService {
     _testAutoBetweenLockEnabled = autoBetweenLockEnabled;
     _testSelectToolLockEnabled = selectToolLockEnabled;
     _testBrushStudioLockEnabled = brushStudioLockEnabled;
+    _testLaunchPaywallEnabled = launchPaywallEnabled;
   }
 
   @visibleForTesting
@@ -105,6 +112,7 @@ class RemoteConfigService {
     _testAutoBetweenLockEnabled = null;
     _testSelectToolLockEnabled = null;
     _testBrushStudioLockEnabled = null;
+    _testLaunchPaywallEnabled = null;
   }
 
   FirebaseRemoteConfig? get _rc {
@@ -158,6 +166,7 @@ class RemoteConfigService {
           keyAutoBetweenLockEnabled: true,
           keySelectToolLockEnabled: true,
           keyBrushStudioLockEnabled: true,
+          keyLaunchPaywallEnabled: true,
         });
         _defaultsApplied = true;
       }
@@ -221,6 +230,15 @@ class RemoteConfigService {
     final rc = _rc;
     if (rc == null) return true;
     return rc.getBool(keyBrushStudioLockEnabled);
+  }
+
+  /// iOS launch Pro screen switch. Defaults to ON when Firebase is
+  /// unavailable; turns off only when Remote Config says false.
+  bool get isLaunchPaywallEnabled {
+    if (_testLaunchPaywallEnabled != null) return _testLaunchPaywallEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyLaunchPaywallEnabled);
   }
 
   /// Controls whether ads are shown anywhere in the app.

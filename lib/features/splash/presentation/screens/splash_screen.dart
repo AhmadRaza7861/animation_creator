@@ -352,7 +352,10 @@ class _SplashScreenState extends State<SplashScreen>
     if (!mounted) return;
 
     final Widget targetScreen = isOnboarded
-        ? ProjectsScreen(repository: widget.repository)
+        ? ProjectsScreen(
+            repository: widget.repository,
+            showLaunchPaywall: true,
+          )
         : OnboardingScreen(repository: widget.repository);
 
     Navigator.pushReplacement(
