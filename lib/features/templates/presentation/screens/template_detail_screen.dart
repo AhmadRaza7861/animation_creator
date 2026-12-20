@@ -115,14 +115,12 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
               widget.template.frameCount,
             );
 
-      final screenSize = MediaQuery.of(context).size;
-      final safePadding = MediaQuery.of(context).padding;
-      final double availableWidth = screenSize.width - safePadding.left - safePadding.right;
-      final double targetWidth = availableWidth > 0 ? availableWidth : 360.0;
-      final double targetHeight = targetWidth / (16.0 / 9.0);
-      final targetSize = Size(targetWidth, targetHeight);
-
-      baseState = TutorialProjectBuilder.scaleProjectState(baseState, targetSize);
+      // Keep the lesson at its native 360x202.5 size. The editor scales it
+      // to the REAL canvas size when the project opens
+      // (EditorController.checkAndScaleLegacyCanvasSize). Pre-scaling to
+      // the screen width here broke tablets, landscape and split screen:
+      // the editor canvas is smaller than the screen there, the stencil was
+      // never rescaled again and its shapes landed in the wrong place.
 
       Map<String, dynamic> stateToSave;
 
