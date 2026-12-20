@@ -16,6 +16,8 @@ import '../../../../package_code/src/paint_contents/shape_sticker.dart';
 import '../../../../package_code/src/paint_contents/group.dart';
 import '../../../../package_code/src/paint_contents/clipped.dart';
 import '../controllers/editor_controller.dart';
+import '../../../audio/domain/models/audio_project_state.dart';
+import '../../../audio/services/audio_playback_service.dart';
 import '../../../projects/presentation/widgets/preview_pattern_painter.dart';
 import '../../../../core/widgets/safe_thumbnail_widget.dart';
 
@@ -25,12 +27,22 @@ class AnimationPreviewScreen extends StatefulWidget {
   final CanvasBackground globalBackground;
   final int initialFps;
 
+  /// Project audio played in sync with the frames (null / empty = silent).
+  final AudioProjectState? audioState;
+
+  /// Whether preview sound starts muted (saved per project by the caller).
+  final bool initialAudioMuted;
+  final ValueChanged<bool>? onAudioMutedChanged;
+
   const AnimationPreviewScreen({
     super.key,
     required this.canvases,
     required this.aspectRatio,
     required this.globalBackground,
     required this.initialFps,
+    this.audioState,
+    this.initialAudioMuted = false,
+    this.onAudioMutedChanged,
   });
 
   @override
@@ -55,6 +67,22 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
   final Set<int> _loadingIndices = {};
   final Set<int> _activeLoadedIndices = {};
 
+  // ---- Audio (sound plays in sync with the animation) ----
+  AudioPlaybackService? _audio;
+  late bool _audioMuted;
+  bool _audioRestarting = false;
+
+  bool get _hasAudio =>
+      widget.audioState != null && widget.audioState!.isNotEmpty;
+
+  /// Audio drives the frame clock when the project has sound and it's on.
+  bool get _audioDriven => _hasAudio && !_audioMuted;
+
+  int get _animationMs =>
+      (widget.canvases.length * 1000 / (_fps <= 0 ? 1 : _fps)).round();
+
+  int _frameStartMs(int index) => (index * 1000 / _fps).round();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -71,6 +99,7 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
       _pausedForBackground = true;
       _playbackTimer?.cancel();
       _playbackTimer = null;
+      _audio?.stopAll();
     }
   }
 
@@ -79,6 +108,11 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _fps = widget.initialFps;
+    _audioMuted = widget.initialAudioMuted;
+    if (_hasAudio) {
+      _audio = AudioPlaybackService();
+      _audio!.prewarmState(widget.audioState!);
+    }
     _fpsPageController = PageController(
       initialPage: _fps - 1,
       viewportFraction: 0.3,
@@ -107,6 +141,11 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
     WidgetsBinding.instance.removeObserver(this);
     _playbackTimer?.cancel();
     _playbackTimer = null;
+    final AudioPlaybackService? audio = _audio;
+    _audio = null;
+    if (audio != null) {
+      audio.stopAll().whenComplete(audio.dispose);
+    }
     _fpsPageController.dispose();
     _loadingIndices.clear();
     // Only evict frames that were temporarily loaded during preview (frames > 2)
@@ -350,6 +389,12 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
     // resume handles it.
     if (_pausedForBackground) return;
 
+    if (_audioDriven) {
+      _startAudioDriven(_currentFrameIndex);
+      return;
+    }
+    _audio?.stopAll();
+
     final int intervalMs = (1000 / _fps).round();
     _playbackTimer = Timer.periodic(Duration(milliseconds: intervalMs), (
       timer,
@@ -369,8 +414,109 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
     });
   }
 
+  /// Plays the project audio from [fromFrame] and lets the audio clock pick
+  /// the frame, so picture and sound never drift apart. If a frame isn't
+  /// decoded yet the previous one stays on screen while the sound continues.
+  void _startAudioDriven(int fromFrame) {
+    final AudioPlaybackService? audio = _audio;
+    final AudioProjectState? state = widget.audioState;
+    if (audio == null || state == null || !mounted) return;
+    final int animMs = _animationMs;
+    if (animMs <= 0) return;
+    final int startMs = _frameStartMs(fromFrame).clamp(0, animMs - 1);
+
+    audio.playTracks(
+      state: state,
+      startMs: startMs,
+      maxTimelineMs: animMs,
+      onPositionUpdate: (int ms) {
+        if (!mounted || _pausedForBackground || !_audioDriven) return;
+        if (ms >= animMs) {
+          _loopAudio();
+          return;
+        }
+        final int target = (ms * _fps / 1000).floor().clamp(
+          0,
+          widget.canvases.length - 1,
+        );
+        _requestFramePreload(target);
+        if (target != _currentFrameIndex &&
+            _isCanvasReady(widget.canvases[target])) {
+          setState(() => _currentFrameIndex = target);
+        }
+      },
+      onPlaybackComplete: _loopAudio,
+    );
+  }
+
+  /// Animation reached its end: restart frames and sound together.
+  void _loopAudio() {
+    if (_audioRestarting || !mounted || !_audioDriven) return;
+    _audioRestarting = true;
+    scheduleMicrotask(() {
+      _audioRestarting = false;
+      if (!mounted || _pausedForBackground || !_audioDriven) return;
+      if (_currentFrameIndex != 0 && _isCanvasReady(widget.canvases[0])) {
+        setState(() => _currentFrameIndex = 0);
+      }
+      _startAudioDriven(0);
+    });
+  }
+
+  void _toggleAudioMuted() {
+    HapticFeedback.selectionClick();
+    setState(() => _audioMuted = !_audioMuted);
+    widget.onAudioMutedChanged?.call(_audioMuted);
+    _startPlayback();
+  }
+
   void _stopAndGoBack() {
+    _audio?.stopAll();
     Navigator.pop(context, _fps);
+  }
+
+  Widget _buildSoundToggle() {
+    final bool on = !_audioMuted;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 12),
+      child: Center(
+        child: Material(
+          color: on
+              ? ColorConstants.accent.withValues(alpha: 0.12)
+              : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            key: const ValueKey('preview_sound_toggle'),
+            borderRadius: BorderRadius.circular(18),
+            onTap: _toggleAudioMuted,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                    size: 18,
+                    color: on ? ColorConstants.accent : const Color(0xFF64748B),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    context.tr(on ? 'previewSoundOn' : 'previewSoundOff'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: on
+                          ? ColorConstants.accent
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -389,6 +535,7 @@ class _AnimationPreviewScreenState extends State<AnimationPreviewScreen>
         ),
         backgroundColor: ColorConstants.background,
         elevation: 0.5,
+        actions: [if (_hasAudio) _buildSoundToggle()],
       ),
       body: SafeArea(
         child: Column(

@@ -126,7 +126,11 @@ class _PainterState extends State<Painter> {
         _lastTouchTime = now;
       }
 
-      widget.drawingController.startDraw(pde.localPosition, pde.pressure);
+      widget.drawingController.startDraw(
+        pde.localPosition,
+        pde.pressure,
+        pde.timeStamp,
+      );
     }
 
     widget.onPointerDown?.call(pde);
@@ -144,7 +148,11 @@ class _PainterState extends State<Painter> {
     }
 
     if (widget.drawingController.hasPaintingContent) {
-      widget.drawingController.drawing(pme.localPosition, pme.pressure);
+      widget.drawingController.drawing(
+        pme.localPosition,
+        pme.pressure,
+        pme.timeStamp,
+      );
     }
     widget.onPointerMove?.call(pme);
   }
@@ -165,7 +173,11 @@ class _PainterState extends State<Painter> {
 
       if (!widget.drawingController.isDrawingValidContent ||
           widget.drawingController.startPoint == pue.localPosition) {
-        widget.drawingController.drawing(pue.localPosition, pue.pressure);
+        widget.drawingController.drawing(
+          pue.localPosition,
+          pue.pressure,
+          pue.timeStamp,
+        );
       }
 
       widget.drawingController.endDraw();

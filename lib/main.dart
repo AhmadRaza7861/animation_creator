@@ -19,6 +19,7 @@ import 'core/services/runtime_font_service.dart';
 import 'features/premium/data/premium_cache_service.dart';
 import 'features/premium/presentation/providers/premium_provider.dart';
 import 'features/premium/data/store_region_service.dart';
+import 'core/services/stabilizer_prefs.dart';
 import 'features/projects/data/project_repository.dart';
 import 'features/templates/data/tutorial_access_service.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
@@ -56,6 +57,8 @@ void main() async {
   unawaited(RemoteConfigService.instance.init());
   // Free storage left by exports/imports that were interrupted earlier.
   unawaited(AppPathProvider.cleanStaleTempWorkDirs());
+  // Restore the user's brush stabilizer setting (tiny file, non-blocking).
+  unawaited(StabilizerPrefs.load());
   AnalyticsService.instance.syncDefaultUserProperties(
     languageCode: LanguageService.currentLocale.languageCode,
     themeMode: 'light',
