@@ -633,6 +633,29 @@ class AudioPlaybackService {
     } catch (_) {}
   }
 
+  /// Loads (prepares) the audible clip of each active track without playing,
+  /// so the first [scrubAt] after a touch starts with no file-load delay.
+  /// Re-setting the same source later is a no-op on the native side.
+  Future<void> prepareScrub(AudioProjectState state) async {
+    if (_isPlaying) return;
+    for (final track in state.tracks) {
+      if (!state.isTrackActive(track)) continue;
+      AudioClip? clip;
+      for (final c in track.clips) {
+        if (!c.isMuted && c.filePath.isNotEmpty) {
+          clip = c;
+          break;
+        }
+      }
+      if (clip == null) continue;
+      try {
+        await _getTrackPlayer(track.index).setSource(_resolveSource(clip.filePath));
+      } catch (e) {
+        debugPrint('prepareScrub track ${track.index}: $e');
+      }
+    }
+  }
+
   /// Real-time audio scrubbing during finger dragging on the timeline.
   /// Seeks and plays active clips at [posMs], auto-silencing when finger motion pauses.
   /// Real-time audio scrubbing during finger dragging on the timeline.

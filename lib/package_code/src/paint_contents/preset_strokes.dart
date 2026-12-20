@@ -8,6 +8,7 @@ import '../paint_extension/ex_offset.dart';
 import '../paint_extension/ex_paint.dart';
 import 'brush_cache.dart';
 import 'freehand_line.dart';
+import 'paper_tooth.dart';
 
 /// 稳定伪随机 [-1,1] / Stable zero-allocation pseudo-random in [-1, 1]
 double _rand(int seed, int i, int ch) {
@@ -358,6 +359,10 @@ class PencilLine extends PresetStroke {
     this.spread = 1.0,
     this.speck = 0.09,
     this.core = 0.4,
+    this.paperTooth = 0,
+    this.toothScale = 1.0,
+    this.edgeRough = 0.06,
+    this.taperMin = 0.3,
   });
 
   PencilLine.data({
@@ -367,6 +372,10 @@ class PencilLine extends PresetStroke {
     this.spread = 1.0,
     this.speck = 0.09,
     this.core = 0.4,
+    this.paperTooth = 0,
+    this.toothScale = 1.0,
+    this.edgeRough = 0.06,
+    this.taperMin = 0.3,
     required super.points,
     required super.paint,
   }) : super.data();
@@ -380,6 +389,12 @@ class PencilLine extends PresetStroke {
         core: d['core'] != null
             ? (d['core'] as num).toDouble()
             : _legacyCoreFor(d),
+        // Strokes saved before paper texture existed have no 'paperTooth'
+        // and keep their original grain look.
+        paperTooth: (d['paperTooth'] as num?)?.toDouble() ?? 0,
+        toothScale: (d['toothScale'] as num?)?.toDouble() ?? 1.0,
+        edgeRough: (d['edgeRough'] as num?)?.toDouble() ?? 0.06,
+        taperMin: (d['taperMin'] as num?)?.toDouble() ?? 0.3,
         points: _pointsFromJson(d['points']),
         paint: jsonToPaint(d['paint'] as Map<String, dynamic>),
       );
@@ -411,11 +426,29 @@ class PencilLine extends PresetStroke {
   /// relative to [opacity]. 0 disables the core (pure speckle brushes).
   final double core;
 
+  /// Paper texture depth (0 = legacy grain look, 1 = deepest paper gaps).
+  /// Any value > 0 switches to the paper-tooth renderer: a single tapered
+  /// body filled with a paper-grain shader, like graphite on real paper.
+  final double paperTooth;
+
+  /// Paper grain size (1 = fine drawing paper, ~2.5 = crayon on rough paper).
+  final double toothScale;
+
+  /// Edge wobble relative to width (0 = clean edges, 0.2 = waxy crayon).
+  final double edgeRough;
+
+  /// Width at the very start/end of a stroke (0–1): strokes fade in and out
+  /// like a real pencil instead of ending in flat round blobs.
+  final double taperMin;
+
+  bool get _usesPaperTooth => paperTooth > 0;
+
   @override
   String get contentType => 'PencilLine';
 
+  /// The paper-tooth body is one path draw, cheap enough to redraw whole.
   @override
-  bool get supportsActiveRangeBaking => true;
+  bool get supportsActiveRangeBaking => !_usesPaperTooth;
 
   @override
   void drawCommittedRange(ui.Canvas canvas, ui.Size size, int startSample, int endSample) {
@@ -448,7 +481,164 @@ class PencilLine extends PresetStroke {
     if (points.isEmpty) {
       return;
     }
+    if (_usesPaperTooth) {
+      _drawPaperTooth(canvas);
+      return;
+    }
     _drawPencilRange(canvas, size, 0, null, includeTail: true, drawCore: true);
+  }
+
+  /// Smooth 1D noise in [-1, 1] along the stroke (for edge wobble).
+  double _smoothNoise(int seed, double x, int ch) {
+    final int i = x.floor();
+    double t = x - i;
+    t = t * t * (3 - 2 * t);
+    final double a = _grainRand(seed, i, ch);
+    final double b = _grainRand(seed, i + 1, ch);
+    return a + (b - a) * t;
+  }
+
+  /// Paper-tooth renderer: ONE filled outline (tapered ends, slightly
+  /// uneven edges) painted with a paper-grain shader. Overlaps inside the
+  /// same stroke never darken because the whole body is a single fill.
+  void _drawPaperTooth(ui.Canvas canvas) {
+    final double w = paint.strokeWidth;
+    if (w <= 0) return;
+    final double half = w * 0.45;
+    final Color col = paint.color;
+    final double alpha = (col.a * opacity).clamp(0.0, 1.0);
+    if (alpha <= 0) return;
+
+    // Thin lines keep more graphite in the paper valleys so a 2–3 px line
+    // stays continuous instead of breaking into dots.
+    final double thin = ((w - 1.5) / 6.0).clamp(0.0, 1.0);
+    final double floor = 1.0 - paperTooth * (0.35 + 0.65 * thin);
+
+    // Plain fill when the user's paint already has a shader/filter, or for
+    // the first moments after launch before the paper texture is ready.
+    final ui.ImageShader? tooth = paint.shader != null || paint.colorFilter != null
+        ? null
+        : PaperTooth.shader(toothScale, floor);
+    final Paint body = paint.copyWith(
+      style: PaintingStyle.fill,
+      color: tooth == null ? col.withValues(alpha: alpha) : const Color(0xFF000000),
+    );
+    if (tooth != null) {
+      body
+        ..shader = tooth
+        ..colorFilter = PaperTooth.tint(col.withValues(alpha: alpha));
+    }
+
+    if (points.length < 2) {
+      canvas.drawCircle(points.first, half * (0.55 + 0.45 * taperMin), body);
+      return;
+    }
+
+    final double step = (w * 0.35).clamp(2.5, 8.0);
+    sampleSmooth(step);
+    final ChunkedStrokeCache c = strokeCache;
+    final int frozen = c.frozenCount;
+    final int n = frozen + c.tailCount;
+    if (n == 0) return;
+    final double total = c.totalLength;
+    final int sd = seed;
+    final double taperLen = (w * 1.6).clamp(2.0, max(2.0, total * 0.4));
+    final double wobbleLen = max(2.0, w * 0.7);
+
+    final Float32List left = Float32List(n * 2);
+    final Float32List right = Float32List(n * 2);
+    final Path caps = Path();
+    double prevAng = 0;
+    double firstR = half, lastR = half;
+    for (int j = 0; j < n; j++) {
+      final bool tail = j >= frozen;
+      final int k = tail ? j - frozen : j;
+      final double x = tail ? c.tailXs[k] : c.xs[k];
+      final double y = tail ? c.tailYs[k] : c.ys[k];
+      final double ang = tail ? c.tailAngles[k] : c.angles[k];
+      final double d = tail ? c.tailDistances[k] : c.distances[k];
+
+      double e = (min(d, total - d) / taperLen).clamp(0.0, 1.0);
+      e = e * e * (3 - 2 * e);
+      final double taper = taperMin + (1 - taperMin) * e;
+      final double r = half * taper;
+      final double rl = r * (1 + edgeRough * _smoothNoise(sd, d / wobbleLen, 11));
+      final double rr = r * (1 + edgeRough * _smoothNoise(sd, d / wobbleLen, 23));
+
+      // Flutter's Tangent.angle is -atan2(dy, dx): direction (cos, -sin),
+      // normal (sin, cos).
+      final double nx = sin(ang);
+      final double ny = cos(ang);
+      left[j * 2] = x + nx * rl;
+      left[j * 2 + 1] = y + ny * rl;
+      right[j * 2] = x - nx * rr;
+      right[j * 2 + 1] = y - ny * rr;
+
+      if (j == 0) firstR = r;
+      lastR = r;
+      // Round off sharp corners (the outline alone would notch there).
+      if (j > 0) {
+        double turn = (ang - prevAng).abs();
+        if (turn > pi) turn = 2 * pi - turn;
+        if (turn > 0.8) {
+          _addArc(caps, x, y, r, 0, 2 * pi, moveFirst: true);
+          caps.close();
+        }
+      }
+      prevAng = ang;
+    }
+
+    // One closed outline: left side forward, round end cap, right side
+    // back, round start cap. Every piece winds the same way, so the
+    // non-zero fill never punches holes where the stroke crosses itself.
+    final double a0 = tail0Angle(c, frozen);
+    final double a1 = n - 1 >= frozen
+        ? c.tailAngles[n - 1 - frozen]
+        : c.angles[n - 1];
+    final double x0 = (left[0] + right[0]) / 2, y0 = (left[1] + right[1]) / 2;
+    final double x1 = (left[(n - 1) * 2] + right[(n - 1) * 2]) / 2;
+    final double y1 = (left[(n - 1) * 2 + 1] + right[(n - 1) * 2 + 1]) / 2;
+    final Path outline = Path()..moveTo(left[0], left[1]);
+    for (int j = 1; j < n; j++) {
+      outline.lineTo(left[j * 2], left[j * 2 + 1]);
+    }
+    // +normal param angle is pi/2 - a; caps sweep backwards by pi.
+    _addArc(outline, x1, y1, lastR, pi / 2 - a1, pi);
+    for (int j = n - 1; j >= 0; j--) {
+      outline.lineTo(right[j * 2], right[j * 2 + 1]);
+    }
+    _addArc(outline, x0, y0, firstR, pi / 2 - a0 - pi, pi);
+    outline
+      ..close()
+      ..addPath(caps, Offset.zero)
+      ..fillType = PathFillType.nonZero;
+    canvas.drawPath(outline, body);
+  }
+
+  static double tail0Angle(ChunkedStrokeCache c, int frozen) =>
+      frozen > 0 ? c.angles[0] : c.tailAngles[0];
+
+  /// Polyline arc from param angle [from] sweeping BACKWARDS by [sweep]
+  /// (same winding as the stroke outline).
+  static void _addArc(
+    Path path,
+    double cx,
+    double cy,
+    double r,
+    double from,
+    double sweep, {
+    bool moveFirst = false,
+  }) {
+    final int segs = (sweep / (pi / 8)).ceil().clamp(2, 16);
+    for (int i = 0; i <= segs; i++) {
+      final double t = from - sweep * i / segs;
+      final double px = cx + r * cos(t), py = cy + r * sin(t);
+      if (i == 0 && moveFirst) {
+        path.moveTo(px, py);
+      } else {
+        path.lineTo(px, py);
+      }
+    }
   }
 
   void _drawPencilRange(
@@ -597,6 +787,10 @@ class PencilLine extends PresetStroke {
         spread: spread,
         speck: speck,
         core: core,
+        paperTooth: paperTooth,
+        toothScale: toothScale,
+        edgeRough: edgeRough,
+        taperMin: taperMin,
         points: List<Offset>.from(points),
         paint: paint.copyWith(),
       );
@@ -609,6 +803,12 @@ class PencilLine extends PresetStroke {
         'spread': spread,
         'speck': speck,
         'core': core,
+        if (paperTooth > 0) ...<String, dynamic>{
+          'paperTooth': paperTooth,
+          'toothScale': toothScale,
+          'edgeRough': edgeRough,
+          'taperMin': taperMin,
+        },
       };
 }
 
