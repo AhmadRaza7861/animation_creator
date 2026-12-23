@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,6 +14,7 @@ import '../controllers/editor_controller.dart';
 import '../../../projects/presentation/widgets/preview_pattern_painter.dart';
 import '../../../../core/widgets/safe_thumbnail_widget.dart';
 import 'fast_scroll_counter_overlay.dart';
+import '../../../audio/services/frame_audio_waveform.dart';
 
 class CanvasSelector extends StatefulWidget {
   final double aspectRatio;
@@ -38,6 +40,17 @@ class CanvasSelector extends StatefulWidget {
   final int fps;
   final ValueNotifier<FastScrollState>? fastScrollNotifier;
 
+  /// Called while the user scrolls the strip / drags the fast-scrub handle
+  /// with the (fractional) frame position under the scroll, so audio can be
+  /// heard while scrubbing. [onScrubAudioEnd] is called when it stops.
+  final void Function(double framePosition)? onScrubAudio;
+  final VoidCallback? onScrubAudioEnd;
+  final VoidCallback? onScrubAudioStart;
+
+  /// Per-frame audio loudness (`frames * FrameAudioWaveform.barsPerFrame`),
+  /// drawn as a thin strip under each frame. Null = no audio.
+  final Float32List? frameWaveform;
+
   const CanvasSelector({
     super.key,
     this.aspectRatio = 1.0,
@@ -62,6 +75,10 @@ class CanvasSelector extends StatefulWidget {
     this.frameHasCustomStrokes,
     this.fps = 12,
     this.fastScrollNotifier,
+    this.onScrubAudio,
+    this.onScrubAudioEnd,
+    this.onScrubAudioStart,
+    this.frameWaveform,
   });
 
   @override
@@ -144,6 +161,7 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
 
   @override
   void dispose() {
+    _endScrubAudio();
     _dismissScrubberAndOverlay(immediate: true);
     _scrollController.dispose();
     _scrubberAnimController.dispose();
@@ -204,6 +222,7 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
 
   bool _handleScrollNotification(ScrollNotification notification) {
     final double maxScroll = notification.metrics.maxScrollExtent;
+    _scrubAudioForScroll(notification, maxScroll);
     // If frames easily fit on screen without scrolling, never show scrubber or overlay
     if (maxScroll <= 40.0 || widget.thumbnails.length <= 4) {
       return false;
@@ -293,7 +312,37 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
     return false;
   }
 
+  /// Hear the frames while the user scrolls (finger drag or the fling after
+  /// it). Programmatic scrolls (auto-centering) never make sound.
+  void _scrubAudioForScroll(ScrollNotification notification, double maxScroll) {
+    if (widget.onScrubAudio == null) return;
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      widget.onScrubAudioStart?.call();
+      return;
+    }
+    if (notification is ScrollEndNotification) {
+      if (_isScrubAudioActive) {
+        _isScrubAudioActive = false;
+        widget.onScrubAudioEnd?.call();
+      }
+      return;
+    }
+    if (notification is! ScrollUpdateNotification) return;
+    final bool byUser =
+        notification.dragDetails != null || _isUserScrollingTimeline;
+    if (!byUser || _isDraggingScrubber || maxScroll <= 0) return;
+    final int frames = widget.thumbnails.length;
+    if (frames < 2) return;
+    final double p = (notification.metrics.pixels / maxScroll).clamp(0.0, 1.0);
+    _isScrubAudioActive = true;
+    widget.onScrubAudio!(p * (frames - 1));
+  }
+
+  bool _isScrubAudioActive = false;
+
   void _onHandleDragStart(DragStartDetails details, double currentHandleLeft, double minLeft, double maxLeft) {
+    widget.onScrubAudioStart?.call();
     _isDraggingNotifier.value = true;
     _isFastScrollingNotifier.value = true;
     _hideScrubberTimer?.cancel();
@@ -345,6 +394,10 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
     final int totalFrames = widget.thumbnails.length;
     final int newIndex = (newProgress * (totalFrames - 1)).round().clamp(0, totalFrames - 1);
     _triggerSelectionHaptic(newIndex);
+    if (widget.onScrubAudio != null && totalFrames > 1) {
+      _isScrubAudioActive = true;
+      widget.onScrubAudio!(newProgress * (totalFrames - 1));
+    }
 
     widget.fastScrollNotifier?.value = FastScrollState(
       isVisible: true,
@@ -365,13 +418,21 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
         _scrollProgressNotifier.value = (_pendingScrubOffset / maxScroll).clamp(0.0, 1.0);
       }
     }
+    _endScrubAudio();
     // NEVER automatically select a frame when user scrolls or drags!
     // Frame selection only occurs when the user explicitly taps a frame thumbnail.
     _scheduleHideScrubber();
     HapticFeedback.mediumImpact();
   }
 
+  void _endScrubAudio() {
+    if (!_isScrubAudioActive) return;
+    _isScrubAudioActive = false;
+    widget.onScrubAudioEnd?.call();
+  }
+
   void _onHandleDragCancel() {
+    _endScrubAudio();
     _isDraggingNotifier.value = false;
     _isFastScrollingNotifier.value = false;
     _isScrubFrameScheduled = false;
@@ -882,6 +943,13 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
     return GestureDetector(
       onTap: () {
         _dismissScrubberAndOverlay(immediate: true);
+        if (isSelected) {
+          // Tapping the frame that is already selected opens its actions
+          // (copy, duplicate, delete, ...) - same as long-press.
+          HapticFeedback.selectionClick();
+          _showFrameActionsSheet(context, index);
+          return;
+        }
         widget.onSelect(index);
       },
       onLongPress: () {
@@ -982,6 +1050,24 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
             ),
           ),
 
+          // Audio waveform slice for this frame (only when project has sound)
+          if (widget.frameWaveform != null)
+            Positioned(
+              left: 0,
+              bottom: 0,
+              width: 68,
+              height: 11,
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: FrameWaveformPainter(
+                    waveform: widget.frameWaveform!,
+                    frameIndex: index,
+                    isSelected: isSelected,
+                  ),
+                ),
+              ),
+            ),
+
           // Frame Number Badge
           Positioned(
             bottom: 4,
@@ -1034,6 +1120,9 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
           ),
           child: SafeArea(
             top: false,
+            // Scrollable so the sheet never overflows on short screens or
+            // with large system font sizes.
+            child: SingleChildScrollView(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
               child: Column(
@@ -1298,6 +1387,19 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
 
                   const SizedBox(height: 10),
 
+                  // Save this frame as a PNG image to the gallery
+                  _buildListActionTile(
+                    icon: Icons.image_outlined,
+                    title: context.tr('saveAsImage'),
+                    subtitle: context.tr('pngToGallery'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      widget.onFrameAction('saveImage', index);
+                    },
+                  ),
+
+                  const SizedBox(height: 10),
+
                   // Auto Between (In-Between Generator) Action Tile
                   Material(
                     color: Colors.transparent,
@@ -1478,6 +1580,7 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
                   ),
                 ],
               ),
+            ),
             ),
           ),
         );
@@ -1910,3 +2013,54 @@ class _DottedTrackPainter extends CustomPainter {
   }
 }
 
+
+
+/// Paints the slice of the project's audio waveform that plays during one
+/// frame. Bars span the full 68px slot (thumbnail + gap), so neighbouring
+/// frames join into one continuous waveform as the strip scrolls.
+class FrameWaveformPainter extends CustomPainter {
+  FrameWaveformPainter({
+    required this.waveform,
+    required this.frameIndex,
+    required this.isSelected,
+  });
+
+  final Float32List waveform;
+  final int frameIndex;
+  final bool isSelected;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const int bars = FrameAudioWaveform.barsPerFrame;
+    final int base = frameIndex * bars;
+    if (base < 0 || base + bars > waveform.length) return;
+    final double slot = size.width / bars;
+    const double barW = 2.2;
+    final double midY = size.height / 2;
+    final Paint paint = Paint()
+      ..color = isSelected
+          ? ColorConstants.primary
+          : const Color(0xFFFF9318).withValues(alpha: 0.6)
+      ..style = PaintingStyle.fill;
+    for (int i = 0; i < bars; i++) {
+      final double amp = waveform[base + i];
+      if (amp <= 0) continue;
+      // Thin bars, height = loudness, centred on the strip.
+      final double h = (amp * size.height).clamp(2.0, size.height);
+      final double x = slot * i + (slot - barW) / 2;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, midY - h / 2, barW, h),
+          const Radius.circular(1.1),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(FrameWaveformPainter old) =>
+      old.frameIndex != frameIndex ||
+      old.isSelected != isSelected ||
+      !identical(old.waveform, waveform);
+}

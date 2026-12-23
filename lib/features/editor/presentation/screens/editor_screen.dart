@@ -25,6 +25,9 @@ import '../widgets/sticker_widgets/shape_sticker_widget.dart';
 import '../widgets/sticker_widgets/straight_line_sticker_widget.dart';
 import '../widgets/sticker_widgets/freehand_line_sticker_widget.dart';
 import '../widgets/project_loading_view.dart';
+import '../widgets/stabilizer_control.dart';
+import '../widgets/fill_threshold_control.dart';
+import '../../../audio/services/frame_audio_scrubber.dart';
 import '../widgets/fast_scroll_counter_overlay.dart';
 import '../../../../core/widgets/color_picker_screen.dart';
 import '../../../../core/widgets/custom_switch.dart';
@@ -67,6 +70,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    FrameAudioScrubber.instance.release();
     try {
       ref
           .read(editorControllerProvider(widget.projectId))
@@ -84,6 +88,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         controller.setLifecyclePaused(false);
         return;
       }
+      FrameAudioScrubber.instance.stopNow();
       if (state == AppLifecycleState.inactive ||
           state == AppLifecycleState.paused ||
           state == AppLifecycleState.hidden ||
@@ -1371,6 +1376,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                           color: Color(0xFF334155),
                                         ),
                                       ),
+                                      if (DrawingController
+                                                  .stabilizerStrength >
+                                              0.0 &&
+                                          DrawingController.isStabilizableContent(
+                                            controller.drawingController
+                                                .currentContent,
+                                          )) ...[
+                                        const SizedBox(width: 3),
+                                        const Icon(
+                                          Icons.gesture_rounded,
+                                          size: 13,
+                                          color: ColorConstants.accent,
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -2149,6 +2168,34 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                           );
                                         }).toList(),
                                       ),
+                                    ],
+
+                                    // 9. Brush Stabilizer (freehand tools only)
+                                    if (DrawingController.isStabilizableContent(
+                                      controller.drawingController
+                                          .currentContent,
+                                    )) ...[
+                                      Container(
+                                        height: 1,
+                                        margin: const EdgeInsets.symmetric(
+                                          vertical: 14,
+                                        ),
+                                        color: const Color(0xFFF1F5F9),
+                                      ),
+                                      StabilizerControl(
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ],
+                                    // 10. Fill threshold (paint bucket only)
+                                    if (config.contentType == FillContent) ...[
+                                      Container(
+                                        height: 1,
+                                        margin: const EdgeInsets.symmetric(
+                                          vertical: 14,
+                                        ),
+                                        color: const Color(0xFFF1F5F9),
+                                      ),
+                                      const FillThresholdControl(),
                                     ],
                                   ],
                                 ),

@@ -11,6 +11,9 @@ import '../screens/animation_preview_screen.dart';
 import '../../services/video_import_helper.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import 'auto_between_sheet.dart';
+import '../../../audio/services/frame_audio_waveform.dart';
+import 'frame_image_saver.dart';
+import '../../../audio/services/frame_audio_scrubber.dart';
 
 class TimelinePanel extends ConsumerWidget {
   final String? projectId;
@@ -95,6 +98,11 @@ class TimelinePanel extends ConsumerWidget {
             aspectRatio: controller.aspectRatio,
             globalBackground: controller.globalBackground,
             initialFps: controller.fps,
+            audioState: controller.audioState,
+            initialAudioMuted: controller.previewAudioMuted,
+            onAudioMutedChanged: (bool muted) {
+              controller.previewAudioMuted = muted;
+            },
           ),
         ),
       );
@@ -132,6 +140,8 @@ class TimelinePanel extends ConsumerWidget {
         controller.addFrameAt(index, isRight: false);
       } else if (action == 'right') {
         controller.addFrameAt(index, isRight: true);
+      } else if (action == 'saveImage') {
+        saveFrameAsImage(context, controller, index);
       } else if (action == 'autoBetween') {
         AutoBetweenSheet.show(
           context,
@@ -166,6 +176,19 @@ class TimelinePanel extends ConsumerWidget {
       frameImagePaths: controller.frameImagePaths,
       currentIndex: controller.currentIndex,
       onSelect: (index) => controller.selectCanvas(index),
+      // Hear the soundtrack while scrolling frames (uses the preview's
+      // sound on/off setting; silent projects create no audio players).
+      onScrubAudio: (framePosition) => FrameAudioScrubber.instance.scrubToFrame(
+        state: controller.audioState,
+        framePosition: framePosition,
+        fps: controller.fps,
+        muted: controller.previewAudioMuted,
+      ),
+      onScrubAudioEnd: FrameAudioScrubber.instance.end,
+      onScrubAudioStart: () => FrameAudioScrubber.instance.prepare(
+        state: controller.audioState,
+        muted: controller.previewAudioMuted,
+      ),
       onAdd: () => controller.addFrame(),
       onOpenGallery: openGallery,
       onOpenFrames: () {
@@ -183,6 +206,11 @@ class TimelinePanel extends ConsumerWidget {
         controller.isAudioStudioOpen = true;
       },
       audioClipCount: controller.audioState.allClips.length,
+      frameWaveform: FrameAudioWaveform.forProject(
+        controller.audioState,
+        controller.canvases.length,
+        controller.fps,
+      ),
       onRequestThumbnail: (index) => controller.requestThumbnail(index),
       frameHasCustomStrokes: (index) => controller.frameHasCustomStrokes(index),
       fps: controller.fps,

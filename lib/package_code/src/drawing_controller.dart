@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'helper/safe_value_notifier.dart';
+import 'helper/stroke_stabilizer.dart';
+import 'paint_contents/freehand_line.dart' as brush_base;
 import 'paint_contents/eraser.dart';
 import 'paint_contents/eraser_hole.dart';
 import 'paint_contents/delete_content.dart';
@@ -424,6 +426,51 @@ class DrawingController extends ChangeNotifier {
 
   /// 原始触摸的最后一个点，用于插值处理（如防切角）
   Offset? _lastPointRaw;
+
+  /// Brush stabilizer strength (0 = off, 1 = strongest), shared by every
+  /// frame's controller because it is a user preference, not canvas state.
+  static double stabilizerStrength = 0.0;
+
+  /// Fill (paint bucket) colour tolerance used by flood fill, 0.0–0.5.
+  /// 0.15 is the long-standing default. Set from the fill threshold slider.
+  static double fillTolerance = defaultFillTolerance;
+  static const double defaultFillTolerance = 0.15;
+  static const double maxFillTolerance = 0.5;
+
+  static final Stopwatch _stabilizerClock = Stopwatch()..start();
+
+  final StrokeStabilizer _stabilizer = StrokeStabilizer();
+
+  /// True while the current stroke is being stabilized.
+  bool _stabilizing = false;
+
+  /// Last real (unsmoothed) finger position, used to finish the stroke
+  /// exactly where the finger lifted.
+  Offset? _lastFingerRaw;
+
+  @visibleForTesting
+  bool get isStabilizingStroke => _stabilizing;
+
+  /// Only freehand-style tools are stabilized. Fill, eyedropper, shapes,
+  /// lasso, text and stickers keep their exact behaviour.
+  static bool isStabilizableContent(PaintContent? c) {
+    return c is FreehandLine ||
+        c is brush_base.FreehandLine ||
+        c is SmoothLine ||
+        c is SimpleLine ||
+        c is Eraser ||
+        c is SmudgeContent ||
+        c is BlurContent;
+  }
+
+  static int _stabilizerMicros(Duration? timeStamp) =>
+      timeStamp?.inMicroseconds ?? _stabilizerClock.elapsedMicroseconds;
+
+  void _resetStabilizer() {
+    _stabilizing = false;
+    _lastFingerRaw = null;
+    _stabilizer.reset();
+  }
 
   /// 绘制开始点
   ///
@@ -1901,11 +1948,17 @@ class DrawingController extends ChangeNotifier {
   /// 开始绘制
   ///
   /// Start drawing
-  void startDraw(Offset startPointRaw, [double? pressure]) {
+  void startDraw(
+    Offset startPointRaw, [
+    double? pressure,
+    Duration? timeStamp,
+  ]) {
+    _resetStabilizer();
     if (activeLayer.value == null ||
         !activeLayer.value!.isVisible ||
-        activeLayer.value!.isLocked)
+        activeLayer.value!.isLocked) {
       return;
+    }
 
     if (activeLayer.value!.currentIndex == 0 && _paintContent is Eraser) {
       return;
@@ -2018,6 +2071,17 @@ class DrawingController extends ChangeNotifier {
       newContent.paint = drawConfig.value.paint;
       newContent.startDraw(startPoint);
       drawingContent = newContent;
+    }
+
+    if (stabilizerStrength > 0.0 && isStabilizableContent(newContent)) {
+      _stabilizing = true;
+      _lastFingerRaw = startPointRaw;
+      _stabilizer.begin(
+        startPointRaw,
+        stabilizerStrength,
+        _stabilizerMicros(timeStamp),
+        pressure,
+      );
     }
 
     // Wrap in MirrorContent if mirroring
@@ -2159,7 +2223,7 @@ class DrawingController extends ChangeNotifier {
           image: snapshotImage,
           startPoint: startPoint,
           fillColor: drawConfig.value.color,
-          tolerance: drawConfig.value.tolerance,
+          tolerance: fillTolerance,
         );
       } finally {
         try {
@@ -2650,6 +2714,7 @@ class DrawingController extends ChangeNotifier {
   ///
   /// Cancel drawing (do not save current drawing content)
   void cancelDraw() {
+    _resetStabilizer();
     _clearActiveStrokeBacking();
     _startPoint = null;
     _startPointRaw = null;
@@ -2664,7 +2729,11 @@ class DrawingController extends ChangeNotifier {
   /// 正在绘制（手指移动过程）
   ///
   /// Drawing in progress (finger moving process)
-  void drawing(Offset nowPaintRaw, [double? pressure]) {
+  void drawing(
+    Offset nowPaintRaw, [
+    double? pressure,
+    Duration? timeStamp,
+  ]) {
     if (!hasPaintingContent) {
       return;
     }
@@ -2676,6 +2745,29 @@ class DrawingController extends ChangeNotifier {
       }
     }
 
+    if (_stabilizing) {
+      _lastFingerRaw = nowPaintRaw;
+      nowPaintRaw = _stabilizer.filter(
+        nowPaintRaw,
+        _stabilizerMicros(timeStamp),
+      );
+      pressure = _stabilizer.filterPressure(pressure ?? 1.0);
+    }
+
+    _applyStrokePoint(nowPaintRaw, pressure);
+
+    if (eraserContent != null) {
+      _refresh();
+      _refreshDeep();
+    } else if (drawingContent is! SmudgeContent &&
+        drawingContent is! BlurContent) {
+      _refresh();
+    }
+  }
+
+  /// Feeds one (already stabilized, if enabled) raw point into the active
+  /// stroke through the ruler projection. Does not trigger a repaint.
+  void _applyStrokePoint(Offset nowPaintRaw, double? pressure) {
     final List<Offset> route = rulerConfig.value.projectRoute(
       nowPaintRaw,
       _startPointRaw,
@@ -2702,7 +2794,19 @@ class DrawingController extends ChangeNotifier {
         drawingContent?.drawing(pt);
       }
     }
+  }
 
+  /// Glides a stabilized stroke to the finger's lift point so the line never
+  /// ends short of where the user lifted. Repaints once for the whole tail.
+  void _finishStabilizedStroke() {
+    final Offset? target = _lastFingerRaw;
+    if (!_stabilizing || target == null || !_isDrawingValidContent) return;
+    final double pressure = _stabilizer.pressure;
+    final List<Offset> tail = _stabilizer.catchUp(target);
+    if (tail.isEmpty) return;
+    for (final Offset p in tail) {
+      _applyStrokePoint(p, pressure);
+    }
     if (eraserContent != null) {
       _refresh();
       _refreshDeep();
@@ -2717,8 +2821,12 @@ class DrawingController extends ChangeNotifier {
   /// End drawing (finger released, save drawing content)
   void endDraw() {
     if (!hasPaintingContent) {
+      _resetStabilizer();
       return;
     }
+
+    _finishStabilizedStroke();
+    _resetStabilizer();
 
     if (!_isDrawingValidContent) {
       // 清理绘制内容

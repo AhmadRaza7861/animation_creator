@@ -202,6 +202,17 @@ class EditorController extends ChangeNotifier {
 
   AudioProjectState get audioState => _audioState;
   bool get isAudioStudioOpen => _isAudioStudioOpen;
+
+  /// Whether project audio is muted while previewing the animation.
+  /// Saved per project.
+  bool _previewAudioMuted = false;
+  bool get previewAudioMuted => _previewAudioMuted;
+  set previewAudioMuted(bool val) {
+    if (_previewAudioMuted == val) return;
+    _previewAudioMuted = val;
+    markDirty();
+    notifyListeners();
+  }
   set isAudioStudioOpen(bool val) {
     _isAudioStudioOpen = val;
     notifyListeners();
@@ -1124,6 +1135,7 @@ class EditorController extends ChangeNotifier {
       if (data.state.containsKey('strokeWidth')) {
         _globalStrokeWidth = (data.state['strokeWidth'] as num).toDouble();
       }
+      _previewAudioMuted = data.state['previewAudioMuted'] == true;
       if (data.state.containsKey('colorOpacity')) {
         _colorOpacity = (data.state['colorOpacity'] as num).toDouble();
       }
@@ -1171,7 +1183,18 @@ class EditorController extends ChangeNotifier {
       // High-performance loading for projects with many frames (e.g. 150+ frames):
       // Only decode full raster images for the initial active frame and immediate onion skin window (0..2).
       // For other frames, restore their vector structure and metadata, and load image assets on demand.
-      final int initialWindowEnd = math.min(totalFrames - 1, 2);
+      // Reopen on the frame the user was last working on (FlipaClip-style).
+      final int restoreIndex = totalFrames == 0
+          ? 0
+          : ((data.state['lastFrameIndex'] as num?)?.toInt() ?? 0).clamp(
+              0,
+              totalFrames - 1,
+            );
+      final int initialWindowStart = math.max(0, restoreIndex - 2);
+      final int initialWindowEnd = math.min(
+        totalFrames - 1,
+        math.max(2, restoreIndex + 2),
+      );
       final List<DrawingController> loadedCanvases = [];
 
       // Yielding interval: for large frame counts, yield to the event loop every 6 frames
@@ -1191,7 +1214,8 @@ class EditorController extends ChangeNotifier {
           return;
         }
         final cMap = canvasesList[i] as Map<String, dynamic>;
-        final bool shouldLoadFullImages = (i <= initialWindowEnd);
+        final bool shouldLoadFullImages =
+            (i <= 2) || (i >= initialWindowStart && i <= initialWindowEnd);
         final c = await _createControllerFromData(
           cMap,
           loadImages: shouldLoadFullImages,
@@ -1240,7 +1264,7 @@ class EditorController extends ChangeNotifier {
       if (_canvases.isEmpty) {
         _addNewCanvas(initial: true);
       } else {
-        _currentIndex = 0;
+        _currentIndex = restoreIndex.clamp(0, _canvases.length - 1);
         _activeSticker = null;
 
         // Instantly refresh and snapshot the active canvas so drawing is available immediately
@@ -1455,6 +1479,8 @@ class EditorController extends ChangeNotifier {
       'gridVerticalSpacing': _gridVerticalSpacing,
       'gridHorizontalSpacing': _gridHorizontalSpacing,
       'audio': _audioState.toJson(),
+      'previewAudioMuted': _previewAudioMuted,
+      'lastFrameIndex': _currentIndex,
       'canvases': [],
     };
 

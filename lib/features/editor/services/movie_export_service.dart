@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import '../../../../core/utils/app_path_provider.dart';
+import '../../../../core/utils/foreground_gate.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/paint_contents/image.dart';
 import '../../../../package_code/src/paint_contents/shape_sticker.dart';
@@ -82,6 +83,12 @@ class MovieExportService {
 
       // 2. Render each canvas frame to PNG
       for (int i = 0; i < renderCount; i++) {
+        if (isCancelled != null && isCancelled()) {
+          throw Exception('Export cancelled');
+        }
+        // Don't queue a full-size GPU render while the app is in the
+        // background (ANR in Shell::OnPlatformViewDestroyed). Resumes on return.
+        await ForegroundGate.waitUntilForeground(isCancelled: isCancelled);
         if (isCancelled != null && isCancelled()) {
           throw Exception('Export cancelled');
         }
@@ -257,6 +264,50 @@ class MovieExportService {
       } catch (e) {
         debugPrint('Failed to delete temp frames: $e');
       }
+    }
+  }
+
+  /// Renders a single frame (background + visible layers, no guide layers,
+  /// no watermark) to PNG bytes. The long side is [longSide] px and the
+  /// project's aspect ratio is kept. Used by "Save frame as image".
+  static Future<Uint8List> renderFramePng({
+    required DrawingController controller,
+    required CanvasBackground globalBackground,
+    double longSide = 1080,
+  }) async {
+    CanvasBackground bg = globalBackground;
+    ui.Image? decodedBg;
+    if (bg.image == null && bg.imagePath != null) {
+      try {
+        final file = File(bg.imagePath!);
+        if (await file.exists()) {
+          final codec = await ui.instantiateImageCodec(await file.readAsBytes());
+          decodedBg = (await codec.getNextFrame()).image;
+          bg = bg.copyWith(image: decodedBg);
+        }
+      } catch (e) {
+        debugPrint('Failed to decode frame background image: $e');
+      }
+    }
+    final Size src = controller.drawConfig.value.size ?? Size(longSide, longSide);
+    final double w = src.width > 0 ? src.width : longSide;
+    final double h = src.height > 0 ? src.height : longSide;
+    final double k = longSide / (w > h ? w : h);
+    // Even pixel sizes keep encoders and galleries happy.
+    final Size target = Size(
+      ((w * k) / 2).round() * 2.0,
+      ((h * k) / 2).round() * 2.0,
+    );
+    try {
+      return await _renderCanvasToPng(
+        controller: controller,
+        targetSize: target,
+        background: bg,
+        transparentBackground: false,
+        includeWatermark: false,
+      );
+    } finally {
+      decodedBg?.dispose();
     }
   }
 
