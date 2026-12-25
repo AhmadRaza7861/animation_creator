@@ -238,6 +238,17 @@ class AnalyticsService {
     );
   }
 
+  Future<void> logProjectsSorted({required String sortBy}) async {
+    await _safeLog(
+      'projects_sorted',
+      (a) => a.logEvent(
+        name: 'projects_sorted',
+        parameters: {'sort_by': sortBy},
+      ),
+      parameters: {'sort_by': sortBy},
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // 5. Drawing & Editor Tools
   // ---------------------------------------------------------------------------
