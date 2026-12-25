@@ -290,11 +290,12 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
 
                   // 2. Overview / Principle Description Card
                   _buildLessonOverviewCard(),
-                  if (widget.template.animatorsTip.isNotEmpty ||
-                      widget.template.recommendedTools.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    _buildAnimatorsCoachCard(),
-                  ],
+                  // Animator's Coach Tip card hidden for now (kept for later).
+                  // if (widget.template.animatorsTip.isNotEmpty ||
+                  //     widget.template.recommendedTools.isNotEmpty) ...[
+                  //   const SizedBox(height: 12),
+                  //   _buildAnimatorsCoachCard(),
+                  // ],
                   const SizedBox(height: 16),
 
                   // 3. Film-Strip Frame Scrubber
@@ -662,7 +663,8 @@ class _TemplateDetailScreenState extends State<TemplateDetailScreen> {
     );
   }
 
-  // 2B. Animator's Pro Tip & Recommended Clipax Tools
+  // 2B. Animator's Pro Tip & Recommended Clipax Tools (currently not shown)
+  // ignore: unused_element
   Widget _buildAnimatorsCoachCard() {
     return Container(
       width: double.infinity,
