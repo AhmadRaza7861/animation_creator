@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'core/services/firebase_options.dart';
 import 'core/localization/app_language.dart';
 import 'core/localization/app_localizations.dart';
@@ -37,6 +38,18 @@ void main() async {
     } catch (e2) {
       debugPrint('Firebase.initializeApp native fallback error: $e2');
     }
+  }
+
+  // Crashlytics: native crashes and ANRs (Android 11+) are reported by the
+  // SDK automatically; Dart errors are sent from the handlers below.
+  // Debug builds never upload, so testing doesn't pollute the dashboard.
+  final FirebaseCrashlytics? crashlytics = _crashlyticsOrNull();
+  if (crashlytics != null) {
+    unawaited(
+      crashlytics
+          .setCrashlyticsCollectionEnabled(!kDebugMode)
+          .catchError((Object e) => debugPrint('Crashlytics setup failed: $e')),
+    );
   }
 
   await LanguageService.loadSavedLocale();
@@ -70,11 +83,16 @@ void main() async {
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.dumpErrorToConsole(details);
     _reportNonFatalError(details.exception, details.stack, details.library);
+    // Non-fatal: the app keeps running (see above).
+    crashlytics?.recordFlutterError(details).catchError((Object _) {});
   };
   // Uncaught errors outside the widget tree (async gaps, timers, plugins).
   PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
     debugPrint('Uncaught async error: $error\n$stack');
     _reportNonFatalError(error, stack, 'async');
+    crashlytics
+        ?.recordError(error, stack, reason: 'uncaught async error')
+        .catchError((Object _) {});
     return true; // handled: keep running
   };
 
@@ -105,9 +123,21 @@ void main() async {
 int _reportedErrorCount = 0;
 const int _maxReportedErrorsPerSession = 20;
 
+/// Crashlytics, or null when Firebase failed to start (the app must keep
+/// working without it).
+FirebaseCrashlytics? _crashlyticsOrNull() {
+  try {
+    if (Firebase.apps.isEmpty) return null;
+    return FirebaseCrashlytics.instance;
+  } catch (e) {
+    debugPrint('Crashlytics unavailable: $e');
+    return null;
+  }
+}
+
 /// Sends a short, privacy-safe summary of an error to Firebase Analytics as
-/// an `app_error` event (the app has no Crashlytics). Capped per session so a
-/// per-frame error can't flood analytics.
+/// an `app_error` event (full reports go to Crashlytics). Capped per session
+/// so a per-frame error can't flood analytics.
 void _reportNonFatalError(Object error, StackTrace? stack, String? source) {
   if (_reportedErrorCount >= _maxReportedErrorsPerSession) return;
   _reportedErrorCount++;

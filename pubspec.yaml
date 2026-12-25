@@ -62,9 +62,10 @@ dependencies:
   firebase_core: ^4.15.2
   cloud_firestore: ^6.10.2
   firebase_analytics: ^12.6.1
+  firebase_crashlytics: ^5.4.1
   clarity_flutter: ^1.10.1
   google_mobile_ads: ^9.2.0
-  yandex_mobileads: ^8.8.0
+  yandex_mobileads: 8.6.0
   firebase_remote_config: ^6.7.1
 
 
