@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,8 +9,10 @@ import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/analytics_service.dart';
 import '../../../../core/services/rating_strategy_service.dart';
 import '../../../../core/widgets/app_dialogs.dart';
+import '../../../../core/utils/app_path_provider.dart';
 import '../../data/project_repository.dart';
 import '../../domain/project_model.dart';
+import '../../domain/project_sort.dart';
 import '../widgets/project_card.dart';
 import 'create_project_screen.dart';
 import '../../../templates/presentation/screens/templates_screen.dart';
@@ -38,6 +41,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
   // Projects search state
   String _projectSearchQuery = '';
   final TextEditingController _projectSearchController = TextEditingController();
+
+  // Projects sort state (own file: the editor rewrites app_preferences.json wholesale)
+  static const String _projectSortFileName = 'project_sort.json';
+  ProjectSort _projectSort = ProjectSort.lastEdited;
   bool _isOpeningProject = false;
   bool _isBackfillingThumbnails = false;
   final Set<String> _checkedMissingThumbKeys = <String>{};
@@ -47,6 +54,34 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
     super.initState();
     AnalyticsService.instance.logScreenView(screenName: 'ProjectsScreen');
     _loadData();
+    _loadProjectSort();
+  }
+
+  Future<void> _loadProjectSort() async {
+    try {
+      final dir = await AppPathProvider.getSafeDocumentsDirectory();
+      final file = File('${dir.path}/$_projectSortFileName');
+      if (!await file.exists()) return;
+      final dynamic data = jsonDecode(await file.readAsString());
+      final dynamic saved = data is Map ? data['sort'] : null;
+      for (final ProjectSort s in ProjectSort.values) {
+        if (s.name == saved) {
+          if (mounted && s != _projectSort) setState(() => _projectSort = s);
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setProjectSort(ProjectSort sort) async {
+    if (sort == _projectSort) return;
+    setState(() => _projectSort = sort);
+    unawaited(AnalyticsService.instance.logProjectsSorted(sortBy: sort.name));
+    try {
+      final dir = await AppPathProvider.getSafeDocumentsDirectory();
+      await File('${dir.path}/$_projectSortFileName')
+          .writeAsString(jsonEncode({'sort': sort.name}));
+    } catch (_) {}
   }
 
   @override
@@ -1101,11 +1136,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
   // PROJECTS TAB (ALL PROJECTS)
   // ==========================================
   Widget _buildProjectsTab() {
-    final filteredProjects = _projectSearchQuery.trim().isEmpty
+    final filteredProjects = sortProjects(_projectSort, _projectSearchQuery.trim().isEmpty
         ? _projects
         : _projects
             .where((p) => p.title.toLowerCase().contains(_projectSearchQuery.toLowerCase()))
-            .toList();
+            .toList());
 
     return Padding(
       padding: const EdgeInsets.only(left: 20.0, right: 20.0, top: 16.0),
@@ -1176,45 +1211,53 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
           ),
           const SizedBox(height: 16),
 
-          // Search Bar
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFEEF0F6)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.02),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
+          // Search Bar + Sort
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFEEF0F6)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.02),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: TextField(
+                    controller: _projectSearchController,
+                    onChanged: (val) {
+                      setState(() => _projectSearchQuery = val);
+                    },
+                    decoration: InputDecoration(
+                      hintText: context.tr('searchProjects'),
+                      hintStyle: TextStyle(
+                        color: Colors.grey.shade400,
+                        fontSize: 13,
+                      ),
+                      prefixIcon: const Icon(Icons.search_rounded, color: ColorConstants.mediumText, size: 20),
+                      suffixIcon: _projectSearchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear_rounded, size: 16, color: Colors.grey),
+                              onPressed: () {
+                                _projectSearchController.clear();
+                                setState(() => _projectSearchQuery = '');
+                              },
+                            )
+                          : null,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                    ),
+                  ),
                 ),
-              ],
-            ),
-            child: TextField(
-              controller: _projectSearchController,
-              onChanged: (val) {
-                setState(() => _projectSearchQuery = val);
-              },
-              decoration: InputDecoration(
-                hintText: context.tr('searchProjects'),
-                hintStyle: TextStyle(
-                  color: Colors.grey.shade400,
-                  fontSize: 13,
-                ),
-                prefixIcon: const Icon(Icons.search_rounded, color: ColorConstants.mediumText, size: 20),
-                suffixIcon: _projectSearchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded, size: 16, color: Colors.grey),
-                        onPressed: () {
-                          _projectSearchController.clear();
-                          setState(() => _projectSearchQuery = '');
-                        },
-                      )
-                    : null,
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
               ),
-            ),
+              const SizedBox(width: 10),
+              _buildSortButton(),
+            ],
           ),
           const SizedBox(height: 16),
 
@@ -1257,6 +1300,124 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
           ),
         ],
       ),
+    );
+  }
+
+  // ==========================================
+  // PROJECT SORTING
+  // ==========================================
+  static const Map<ProjectSort, IconData> _projectSortIcons = {
+    ProjectSort.lastEdited: Icons.history_rounded,
+    ProjectSort.newest: Icons.fiber_new_rounded,
+    ProjectSort.oldest: Icons.hourglass_bottom_rounded,
+    ProjectSort.nameAZ: Icons.sort_by_alpha_rounded,
+    ProjectSort.nameZA: Icons.sort_by_alpha_rounded,
+  };
+
+  static const Map<ProjectSort, String> _projectSortLabelKeys = {
+    ProjectSort.lastEdited: 'sortLastEdited',
+    ProjectSort.newest: 'sortNewest',
+    ProjectSort.oldest: 'sortOldest',
+    ProjectSort.nameAZ: 'sortNameAZ',
+    ProjectSort.nameZA: 'sortNameZA',
+  };
+
+  Widget _buildSortButton() {
+    final bool isCustom = _projectSort != ProjectSort.lastEdited;
+    return Tooltip(
+      message: context.tr('sortBy'),
+      child: Material(
+        color: isCustom
+            ? ColorConstants.primary.withValues(alpha: 0.12)
+            : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _showSortSheet,
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isCustom
+                    ? ColorConstants.primary.withValues(alpha: 0.45)
+                    : const Color(0xFFEEF0F6),
+              ),
+            ),
+            child: Icon(
+              Icons.swap_vert_rounded,
+              size: 22,
+              color: isCustom ? ColorConstants.primary : ColorConstants.mediumText,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showSortSheet() {
+    FocusScope.of(context).unfocus();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.only(left: 12, right: 12, bottom: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 12, bottom: 8),
+                  child: Text(
+                    context.tr('sortBy'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: ColorConstants.darkText,
+                    ),
+                  ),
+                ),
+                for (final ProjectSort sort in ProjectSort.values)
+                  _buildSortOption(sheetContext, sort),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSortOption(BuildContext sheetContext, ProjectSort sort) {
+    final bool selected = sort == _projectSort;
+    return ListTile(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      tileColor: selected ? ColorConstants.primary.withValues(alpha: 0.08) : null,
+      leading: Icon(
+        _projectSortIcons[sort],
+        color: selected ? ColorConstants.primary : ColorConstants.mediumText,
+      ),
+      title: Text(
+        context.tr(_projectSortLabelKeys[sort]!),
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+          color: selected ? ColorConstants.primary : ColorConstants.darkText,
+        ),
+      ),
+      trailing: selected
+          ? const Icon(Icons.check_rounded, color: ColorConstants.primary)
+          : null,
+      onTap: () {
+        Navigator.of(sheetContext).pop();
+        _setProjectSort(sort);
+      },
     );
   }
 
