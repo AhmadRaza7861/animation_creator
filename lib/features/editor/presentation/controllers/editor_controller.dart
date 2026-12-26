@@ -614,9 +614,10 @@ class EditorController extends ChangeNotifier {
 
   set blurStrength(double val) {
     _blurStrength = val.clamp(0.0, 1.0);
-    for (final c in _canvases) {
-      c.setStyle(strength: _blurStrength);
-    }
+    // setStyle writes the shared GlobalToolState, which every canvas already
+    // listens to. Calling it once per canvas made each slider tick do
+    // canvases x canvases config updates and caused ANRs on long animations.
+    GlobalToolState.instance.setStyle(strength: _blurStrength);
     if (drawingController.drawingContent is BlurContent) {
       (drawingController.drawingContent as BlurContent).strength =
           _blurStrength;
@@ -627,9 +628,10 @@ class EditorController extends ChangeNotifier {
 
   set smudgeStrength(double val) {
     _smudgeStrength = val.clamp(0.0, 1.0);
-    for (final c in _canvases) {
-      c.setStyle(strength: _smudgeStrength);
-    }
+    // setStyle writes the shared GlobalToolState, which every canvas already
+    // listens to. Calling it once per canvas made each slider tick do
+    // canvases x canvases config updates and caused ANRs on long animations.
+    GlobalToolState.instance.setStyle(strength: _smudgeStrength);
     if (drawingController.drawingContent is SmudgeContent) {
       (drawingController.drawingContent as SmudgeContent).strength =
           _smudgeStrength;

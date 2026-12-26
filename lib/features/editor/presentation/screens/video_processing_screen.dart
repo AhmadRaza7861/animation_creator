@@ -100,13 +100,27 @@ class _VideoProcessingScreenState extends State<VideoProcessingScreen>
       final double durationSec = (widget.endMs - widget.startMs) / 1000.0;
 
       // Start periodic directory polling for real-time frame extraction progress
+      // The directory is listed asynchronously (on Dart's IO thread) and at
+      // most one listing runs at a time. A synchronous listSync() here ran on
+      // Android's main thread every 120 ms and got slower with every frame
+      // FFmpeg wrote, causing "Input dispatching timed out" ANRs.
+      bool pollInFlight = false;
       _progressPollTimer = Timer.periodic(const Duration(milliseconds: 120), (
         timer,
-      ) {
+      ) async {
         if (!mounted || !_isProcessing || _targetDir == null) return;
+        if (pollInFlight) return;
+        pollInFlight = true;
         try {
-          if (_targetDir!.existsSync()) {
-            final fileCount = _targetDir!.listSync().whereType<File>().length;
+          final Directory dir = _targetDir!;
+          if (await dir.exists()) {
+            int fileCount = 0;
+            await for (final entity in dir.list(followLinks: false)) {
+              if (entity is File) fileCount++;
+            }
+            // Timer cancelled (extraction finished) while listing: don't
+            // overwrite the final 100% state with a stale count.
+            if (!mounted || !_isProcessing || !timer.isActive) return;
             if (fileCount != _extractedCount) {
               setState(() {
                 _extractedCount = fileCount;
@@ -128,7 +142,10 @@ class _VideoProcessingScreenState extends State<VideoProcessingScreen>
               });
             }
           }
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          pollInFlight = false;
+        }
       });
 
       // Extract frames using ffmpeg:
@@ -155,7 +172,12 @@ class _VideoProcessingScreenState extends State<VideoProcessingScreen>
 
           await Future.delayed(const Duration(milliseconds: 350));
 
-          final files = _targetDir!.listSync().whereType<File>().toList();
+          final files = await _targetDir!
+              .list(followLinks: false)
+              .where((e) => e is File)
+              .cast<File>()
+              .toList();
+          if (!mounted) return;
           files.sort((a, b) => a.path.compareTo(b.path));
 
           if (mounted) {
