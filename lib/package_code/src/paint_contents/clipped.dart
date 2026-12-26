@@ -173,8 +173,16 @@ class ClippedHistoryContent extends PaintContent {
 
   @override
   Map<String, dynamic> toContentJson() {
+    List<Map<String, dynamic>>? historyJson = _historyJsonCache;
+    if (historyJson == null) {
+      historyJson = history.map((e) => e.toJson()).toList();
+      // Cache only once prepareExport() has run, so raster snapshots inside
+      // are already encoded. A lasso selection's history is a private copy
+      // that never changes after creation, so the JSON stays valid.
+      if (_exportPrepared) _historyJsonCache = historyJson;
+    }
     return {
-      'history': history.map((e) => e.toJson()).toList(),
+      'history': List<Map<String, dynamic>>.of(historyJson),
       'clipPath': clipPath.toJson(),
       'clipRect_left': clipRect.left,
       'clipRect_top': clipRect.top,
@@ -186,8 +194,17 @@ class ClippedHistoryContent extends PaintContent {
     };
   }
 
+  /// Serialised [history], filled on the first toContentJson() after
+  /// prepareExport(). Nested lasso stickers (sticker → clipped history →
+  /// older sticker → …) were re-serialised in full on every autosave; one
+  /// such frame blocked Android's main thread long enough to cause ANRs.
+  List<Map<String, dynamic>>? _historyJsonCache;
+  bool _exportPrepared = false;
+
   @override
   Future<void> prepareExport() async {
+    // Already prepared and serialised: nothing inside can have changed.
+    if (_historyJsonCache != null) return;
     int latestRasterIndex = -1;
     for (int j = history.length - 1; j >= 0; j--) {
       if (history[j] is SmudgeContent || history[j] is BlurContent) {
@@ -200,6 +217,7 @@ class ClippedHistoryContent extends PaintContent {
         await history[j].prepareExport();
       }
     }
+    _exportPrepared = true;
   }
 }
 
