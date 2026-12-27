@@ -9,6 +9,7 @@ import '../../../../main.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/services/analytics_service.dart';
+import '../../../../core/services/incoming_file_service.dart';
 import '../../../../core/services/rating_strategy_service.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/utils/app_path_provider.dart';
@@ -59,6 +60,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
     AnalyticsService.instance.logScreenView(screenName: 'ProjectsScreen');
     _loadData();
     _loadProjectSort();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) IncomingFileService.attach(_onIncomingFile);
+    });
   }
 
   Future<void> _loadProjectSort() async {
@@ -105,6 +109,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
 
   @override
   void dispose() {
+    IncomingFileService.detach(_onIncomingFile);
     routeObserver.unsubscribe(this);
     _projectSearchController.dispose();
     super.dispose();
@@ -407,7 +412,24 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
       debugPrint('Import pick failed: $e');
     }
     if (pickedPath == null || !mounted) return;
+    await _importFromPath(pickedPath);
+  }
 
+  /// "Open with Clipax" from another app. Imports run one after another.
+  Future<void> _importQueue = Future<void>.value();
+
+  void _onIncomingFile(String path) {
+    _importQueue = _importQueue.then((_) async {
+      try {
+        if (mounted) await _importFromPath(path);
+      } finally {
+        await IncomingFileService.deleteCopy(path);
+      }
+    });
+  }
+
+  Future<void> _importFromPath(String pickedPath) async {
+    if (!mounted) return;
     AppDialogs.showProgressDialog(context, message: context.tr('importingProject'));
     ProjectMeta? imported;
     Object? error;
