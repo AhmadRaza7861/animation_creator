@@ -126,21 +126,10 @@ class SmudgeContent extends PaintContent {
   /// stroke may only recolour the layer's existing pixels.
   RasterAlphaLock? alphaLock;
 
-  /// Supplies the active layer's own alpha (arrives asynchronously).
-  void setAlphaLockMask(Uint8List mask) {
-    final RasterAlphaLock? lock = alphaLock;
-    if (lock == null) return;
-    lock.mask = mask;
-    if (_pixels != null) {
-      lock.enforce(_pixels!);
-      _scheduleLiveImageDecode();
-    }
-  }
-
   void _captureAlphaLockOriginal() {
     final RasterAlphaLock? lock = alphaLock;
-    if (lock != null && lock.original == null && _pixels != null) {
-      lock.original = Uint32List.fromList(_pixels!);
+    if (lock != null && !lock.isReady && _pixels != null) {
+      lock.capture(_pixels!);
     }
   }
 

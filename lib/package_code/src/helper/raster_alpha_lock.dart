@@ -2,11 +2,11 @@ import 'dart:typed_data';
 
 /// Alpha lock for raster tools (smudge, blur).
 ///
-/// Those tools edit a pixel buffer of the canvas instead of drawing strokes,
-/// so the `srcATop` trick used for brushes does not apply. Instead the
-/// active layer's own alpha is captured when the stroke starts and every
-/// pixel is held to it: the tool may change colours, but cannot add pixels
-/// to empty areas or remove existing ones.
+/// Those tools edit a pixel buffer of the active layer instead of drawing
+/// strokes, so the `srcATop` trick used for brushes does not apply. Instead
+/// the layer's alpha is captured when the stroke starts and every pixel is
+/// held to it: the tool may change colours, but cannot add pixels to empty
+/// areas or remove existing ones.
 ///
 /// Buffers are straight-alpha RGBA read as little-endian `Uint32`
 /// (`0xAABBGGRR`), the layout both tools use.
@@ -19,6 +19,16 @@ class RasterAlphaLock {
   Uint32List? original;
 
   bool get isReady => mask != null && original != null;
+
+  /// Records the layer's pixels at stroke start (and their alpha as the mask).
+  void capture(Uint32List pixels) {
+    original = Uint32List.fromList(pixels);
+    final Uint8List m = Uint8List(pixels.length);
+    for (int i = 0; i < pixels.length; i++) {
+      m[i] = (pixels[i] >> 24) & 0xFF;
+    }
+    mask = m;
+  }
 
   /// Holds [pixels] to [mask] in place. Does nothing until both the mask and
   /// the original pixels are known and match the buffer size.
@@ -39,15 +49,5 @@ class RasterAlphaLock {
       final int rgb = a == 0 ? (o[i] & 0x00FFFFFF) : (p & 0x00FFFFFF);
       pixels[i] = (a0 << 24) | rgb;
     }
-  }
-
-  /// Extracts the alpha channel of raw RGBA bytes.
-  static Uint8List alphaOf(ByteData rgba) {
-    final int n = rgba.lengthInBytes ~/ 4;
-    final Uint8List out = Uint8List(n);
-    for (int i = 0; i < n; i++) {
-      out[i] = rgba.getUint8(i * 4 + 3);
-    }
-    return out;
   }
 }
