@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
@@ -96,40 +97,58 @@ class ProjectRepository {
   static Future<Uint8List> _encodeJsonUtf8Yielding(
     Object? root, {
     Duration sliceBudget = const Duration(milliseconds: 5),
-  }) async {
-    if (root is! Map && root is! List) {
-      final dynamic encoded = _jsonUtf8Encoder.convert(root);
-      return encoded is Uint8List
-          ? encoded
-          : Uint8List.fromList(encoded as List<int>);
-    }
+  }) async =>
+      (await _encodeJsonUtf8Chunks(root, sliceBudget: sliceBudget)).toBytes();
 
-    final BytesBuilder builder = BytesBuilder(copy: false);
+  /// Encodes [root] as UTF-8 JSON into a list of 64 KB blocks, yielding to the
+  /// event loop every [sliceBudget].
+  ///
+  /// Since Flutter 3.29 Dart runs on Android's main thread, so garbage made
+  /// here turns into ANRs (Play vitals showed GC MarkingVisitor /
+  /// ForwardPointers stalls inside this encoder). The old version called
+  /// `JsonUtf8Encoder.convert` once per number/string, which allocates a fresh
+  /// buffer each time (millions for a big project), then concatenated
+  /// everything into one huge array. Now numbers and plain-ASCII strings are
+  /// written straight into reusable blocks; only unusual values (escapes,
+  /// non-ASCII, custom objects) go through the encoder. Output bytes are
+  /// identical to `utf8.encode(jsonEncode(root))`.
+  static Future<_JsonByteChunks> _encodeJsonUtf8Chunks(
+    Object? root, {
+    Duration sliceBudget = const Duration(milliseconds: 5),
+  }) async {
+    final _JsonByteChunks out = _JsonByteChunks();
     final List<_JsonEncodeFrame> stack = <_JsonEncodeFrame>[];
     final Stopwatch sliceTimer = Stopwatch()..start();
     int opsSinceCheck = 0;
 
+    void writeString(String value) {
+      if (!out.tryAddPlainJsonString(value)) {
+        out.addAll(_jsonUtf8Encoder.convert(value));
+        if (value.length >= 8192) opsSinceCheck = 64;
+      }
+    }
+
     void pushOrWrite(Object? value) {
       if (value is Map) {
-        builder.addByte(0x7B); // '{'
+        out.addByte(0x7B); // '{'
         stack.add(_JsonEncodeFrame.map(value));
       } else if (value is List) {
-        builder.addByte(0x5B); // '['
+        out.addByte(0x5B); // '['
         stack.add(_JsonEncodeFrame.list(value));
       } else if (value == null) {
-        builder.add(_kNullBytes);
+        out.addAll(_kNullBytes);
       } else if (value is bool) {
-        builder.add(value ? _kTrueBytes : _kFalseBytes);
+        out.addAll(value ? _kTrueBytes : _kFalseBytes);
+      } else if (value is int) {
+        out.addInt(value);
+      } else if (value is double && value.isFinite) {
+        out.addAscii(value.toString()); // same text jsonEncode writes
+      } else if (value is String) {
+        writeString(value);
       } else {
-        final dynamic encoded = _jsonUtf8Encoder.convert(value);
-        final Uint8List chunk = encoded is Uint8List
-            ? encoded
-            : Uint8List.fromList(encoded as List<int>);
-        builder.add(chunk);
-        if (chunk.length >= 8192) {
-          // Force immediate budget check after large base64/text blobs.
-          opsSinceCheck = 64;
-        }
+        // NaN/Infinity (throws like jsonEncode) and objects with toJson().
+        out.addAll(_jsonUtf8Encoder.convert(value));
+        opsSinceCheck = 64;
       }
     }
 
@@ -142,32 +161,33 @@ class ProjectRepository {
         final Iterator<MapEntry<dynamic, dynamic>> it = frame.entries!;
         if (it.moveNext()) {
           if (!frame.first) {
-            builder.addByte(0x2C); // ','
+            out.addByte(0x2C); // ','
           } else {
             frame.first = false;
           }
           final MapEntry<dynamic, dynamic> entry = it.current;
-          if (entry.key is! String) {
-            throw JsonUnsupportedObjectError(entry.key);
+          final Object? key = entry.key;
+          if (key is! String) {
+            throw JsonUnsupportedObjectError(key);
           }
-          builder.add(_jsonUtf8Encoder.convert(entry.key));
-          builder.addByte(0x3A); // ':'
+          writeString(key);
+          out.addByte(0x3A); // ':'
           pushOrWrite(entry.value);
         } else {
-          builder.addByte(0x7D); // '}'
+          out.addByte(0x7D); // '}'
           stack.removeLast();
         }
       } else {
         final Iterator<dynamic> it = frame.elements!;
         if (it.moveNext()) {
           if (!frame.first) {
-            builder.addByte(0x2C); // ','
+            out.addByte(0x2C); // ','
           } else {
             frame.first = false;
           }
           pushOrWrite(it.current);
         } else {
-          builder.addByte(0x5D); // ']'
+          out.addByte(0x5D); // ']'
           stack.removeLast();
         }
       }
@@ -181,7 +201,7 @@ class ProjectRepository {
       }
     }
 
-    return builder.takeBytes();
+    return out;
   }
 
   /// Exposed for regression testing of byte-identical yielding encoding.
@@ -197,16 +217,17 @@ class ProjectRepository {
     String name,
     Object json,
   ) async {
-    final Uint8List bytes = await _encodeJsonUtf8Yielding(json);
+    final _JsonByteChunks chunks = await _encodeJsonUtf8Chunks(json);
     try {
+      // Hands the blocks over without first joining them into one big array.
       final TransferableTypedData transferable =
-          TransferableTypedData.fromList(<Uint8List>[bytes]);
+          TransferableTypedData.fromList(chunks.blocks);
       await Isolate.run<void>(
         () => _atomicWriteTransferableBytesSync(dirPath, name, transferable),
       );
     } on ArgumentError catch (e) {
       debugPrint('[ProjectRepository] Isolate write unavailable for $name: $e');
-      _atomicWriteBytesSync(dirPath, name, bytes);
+      _atomicWriteBytesSync(dirPath, name, chunks.toBytes());
     }
   }
 
@@ -592,6 +613,89 @@ class ProjectRepository {
     } catch (e) {
       debugPrint('Error deleting project $projectId: $e');
     }
+  }
+}
+
+/// Growable UTF-8 output made of fixed 64 KB blocks (no per-value buffers and
+/// no final copy into one giant array).
+class _JsonByteChunks {
+  static const int _blockSize = 64 * 1024;
+
+  final List<Uint8List> _full = <Uint8List>[];
+  Uint8List _block = Uint8List(_blockSize);
+  int _pos = 0;
+
+  void _nextBlock() {
+    _full.add(_block);
+    _block = Uint8List(_blockSize);
+    _pos = 0;
+  }
+
+  void addByte(int byte) {
+    if (_pos == _blockSize) _nextBlock();
+    _block[_pos++] = byte;
+  }
+
+  void addAll(List<int> bytes) {
+    int offset = 0;
+    final int total = bytes.length;
+    while (offset < total) {
+      if (_pos == _blockSize) _nextBlock();
+      final int n = math.min(_blockSize - _pos, total - offset);
+      _block.setRange(_pos, _pos + n, bytes, offset);
+      _pos += n;
+      offset += n;
+    }
+  }
+
+  /// [text] must be ASCII (number text).
+  void addAscii(String text) {
+    for (int i = 0; i < text.length; i++) {
+      addByte(text.codeUnitAt(i));
+    }
+  }
+
+  void addInt(int value) {
+    if (value >= 0 && value < 10) {
+      addByte(0x30 + value);
+      return;
+    }
+    addAscii(value.toString());
+  }
+
+  /// Writes `"value"` when it needs no JSON escaping and is plain ASCII;
+  /// returns false (writing nothing) otherwise.
+  bool tryAddPlainJsonString(String value) {
+    final int len = value.length;
+    for (int i = 0; i < len; i++) {
+      final int c = value.codeUnitAt(i);
+      if (c < 0x20 || c >= 0x7F || c == 0x22 || c == 0x5C) return false;
+    }
+    addByte(0x22);
+    for (int i = 0; i < len; i++) {
+      addByte(value.codeUnitAt(i));
+    }
+    addByte(0x22);
+    return true;
+  }
+
+  /// Completed blocks plus a view of the used part of the last one.
+  List<Uint8List> get blocks => <Uint8List>[
+        ..._full,
+        if (_pos > 0) Uint8List.sublistView(_block, 0, _pos),
+      ];
+
+  int get length => _full.length * _blockSize + _pos;
+
+  Uint8List toBytes() {
+    if (_full.isEmpty) return Uint8List.sublistView(_block, 0, _pos);
+    final Uint8List bytes = Uint8List(length);
+    int offset = 0;
+    for (final Uint8List b in blocks) {
+      bytes.setRange(offset, offset + b.length, b);
+      offset += b.length;
+    }
+    return bytes;
   }
 }
 

@@ -657,6 +657,7 @@ class AsyncScratchpadBacking {
     void Function(Canvas target, Size canvasSize, int index) drawStroke,
   ) {
     if (_disposed || _baking || targetCount <= 0 || size.isEmpty) return;
+    if (!_appInForeground()) return; // drawn as vectors; baked after resume
     _baking = true;
 
     final int epoch = _epoch;
@@ -794,7 +795,7 @@ class AsyncTileBitmapCache {
     _pictures[key] = pic;
     canvas.drawPicture(pic);
 
-    if (_pending.add(key)) {
+    if (_appInForeground() && _pending.add(key)) {
       final int epoch = _epoch;
       final double dpr = ui.PlatformDispatcher.instance.views.isNotEmpty
           ? ui.PlatformDispatcher.instance.views.first.devicePixelRatio.clamp(1.0, 2.0)
@@ -849,5 +850,22 @@ class AsyncTileBitmapCache {
       } catch (_) {}
     }
     _pictures.clear();
+  }
+}
+
+/// False while the app is going to / is in the background.
+///
+/// Android destroys Flutter's surface on the main thread when the app leaves
+/// the screen and waits for the GPU (raster) thread to finish its queue
+/// (`Shell::OnPlatformViewDestroyed`, the top ANR in Play vitals). Bakes are
+/// optional speed-ups (the vector drawing is used meanwhile), so none are
+/// queued then; they happen again on the next paint after resume.
+bool _appInForeground() {
+  try {
+    final AppLifecycleState? state =
+        WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  } catch (_) {
+    return true;
   }
 }
