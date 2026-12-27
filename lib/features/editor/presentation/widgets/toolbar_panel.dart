@@ -1515,12 +1515,18 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                            color: Color(0xFF0F172A),
+                        // Long titles (e.g. Russian) wrap instead of
+                        // overflowing past the badge.
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
                         if (badge != null) ...[
