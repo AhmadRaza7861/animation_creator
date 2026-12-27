@@ -795,6 +795,28 @@ class DrawingController extends ChangeNotifier {
     return clipGroupRange(layers, index);
   }
 
+  /// How the two painters split the layers during a stroke: the surface
+  /// painter draws `layers[0..base]` live (the active layer, or its whole
+  /// clip group, plus every layer above it) and the deep painter only the
+  /// layers below `base`. Needed for clip groups and for modifier strokes
+  /// (eraser, alpha-locked brush, smudge, blur), whose live result stands in
+  /// for the active layer and so must stay under the layers above it.
+  ({int top, int base})? get liveStrokeSplit {
+    final ({int top, int base})? group = liveClipGroup;
+    if (group != null) return group;
+    final PaintContent? d = drawingContent;
+    final bool modifier = eraserContent != null ||
+        d is SmudgeContent ||
+        d is BlurContent ||
+        isAlphaLockStrokeActive;
+    if (!modifier) return null;
+    final LayerData? active = activeLayer.value;
+    if (active == null) return null;
+    final int index = layers.indexOf(active);
+    if (index < 0) return null;
+    return (top: index, base: index);
+  }
+
   /// Called when a fill tap is ignored because the active layer's alpha lock
   /// forbids adding pixels there, so the UI can explain why nothing happened.
   VoidCallback? onAlphaLockFillBlocked;
@@ -1134,75 +1156,20 @@ class DrawingController extends ChangeNotifier {
   /// Opacity for the background image
   double backgroundImageOpacity = 1.0;
 
-  /// 同步生成当前活跃图层的快照图片（用于涂抹/模糊工具）
-  ui.Image? generateActiveLayerSnapshotSync([Size? customSize]) {
-    final Size? size = customSize ?? drawConfig.value.size;
-    if (size == null || size.isEmpty || size.width <= 0 || size.height <= 0)
-      return null;
-    final double pixelRatio =
-        ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-    final int targetWidth = (size.width * pixelRatio).round();
-    final int targetHeight = (size.height * pixelRatio).round();
-    if (targetWidth <= 0 || targetHeight <= 0) return null;
-
-    final LayerData? active = activeLayer.value;
-    if (active == null || !active.isVisible) return null;
-
-    final int count = active.currentIndex.clamp(0, active.history.length);
-    final ui.Image? bgImg =
-        backgroundSnapshotProvider?.call() ?? backgroundImage;
-    if (count == 0 && bgImg == null) {
-      return null;
-    }
-
-    final ui.PictureRecorder recorder = ui.PictureRecorder();
-    final Canvas tempCanvas = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, targetWidth.toDouble(), targetHeight.toDouble()),
-    );
-    tempCanvas.scale(pixelRatio);
-
-    tempCanvas.saveLayer(
-      Offset.zero & size,
-      Paint()
-        ..blendMode = active.blendMode
-        ..color = Colors.white.withValues(alpha: active.opacity),
-    );
-
-    if (layers.isNotEmpty && active == layers.last && bgImg != null) {
-      paintImage(
-        canvas: tempCanvas,
-        rect: Offset.zero & size,
-        image: bgImg,
-        fit: BoxFit.cover,
-      );
-    }
-
-    active.drawHistory(tempCanvas, size, true);
-    activeOverlayPainter?.call(tempCanvas, size);
-
-    tempCanvas.restore();
-
-    final ui.Picture picture = recorder.endRecording();
-    return picture.toImageSync(targetWidth, targetHeight);
-  }
-
   /// 同步生成当前画板的快照图片（0ms延迟，用于模糊和涂抹工具）
-  /// Alpha lock for smudge/blur: renders the active layer on its own and
-  /// hands its per-pixel alpha to [onMask] (asynchronously). The image size
-  /// matches [generateSnapshotSync] so the mask lines up with the tool's
-  /// pixel buffer.
-  void _requestActiveLayerAlpha(
-    Size size,
-    void Function(Uint8List mask) onMask,
-  ) {
+  /// The active layer alone, unscaled by its opacity/blend, at the same pixel
+  /// size as [generateSnapshotSync]. Smudge and blur edit only this layer
+  /// (their result replaces the layer's pixels), so they must not start
+  /// from a composite of every layer.
+  ui.Image? generateActiveLayerSnapshotSync([Size? customSize]) {
     final LayerData? layer = activeLayer.value;
-    if (layer == null || size.isEmpty) return;
+    final Size? size = customSize ?? drawConfig.value.size;
+    if (layer == null || size == null || size.isEmpty) return null;
     final double pixelRatio =
         ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
     final int w = (size.width * pixelRatio).round();
     final int h = (size.height * pixelRatio).round();
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) return null;
     final ui.PictureRecorder recorder = ui.PictureRecorder();
     final Canvas c = Canvas(
       recorder,
@@ -1215,33 +1182,27 @@ class DrawingController extends ChangeNotifier {
     final ui.Picture picture = recorder.endRecording();
     final ui.Image img = picture.toImageSync(w, h);
     picture.dispose();
-    img.toByteData(format: ui.ImageByteFormat.rawRgba).then((data) {
-      try {
-        img.dispose();
-      } catch (_) {}
-      if (data != null) onMask(RasterAlphaLock.alphaOf(data));
-    });
+    return img;
   }
 
-  /// A very quick smudge/blur tap can finish before its alpha-lock mask is
-  /// ready. The mask then corrects the already-committed pixels, so refresh
-  /// the caches that copied them at commit time.
-  void _afterLateAlphaLockMask(
-    PaintContent content,
-    Uint8List? rgba,
-    int? w,
-    int? h,
-  ) {
-    if (identical(drawingContent, content)) return; // still drawing: fine
-    if (rgba != null && w != null && h != null) {
-      cachedRgbaData = Uint8List.fromList(rgba);
-      cachedRgbaWidth = w;
-      cachedRgbaHeight = h;
-    }
-    _invalidateRasterCache();
-    _refresh();
-    _refreshDeep();
+  /// Identifies the active layer's exact pixel state, so cached RGBA data
+  /// is only reused for the same layer with the same history.
+  Object? _activeLayerPixelKey() {
+    final LayerData? layer = activeLayer.value;
+    if (layer == null) return null;
+    final int idx = layer.currentIndex.clamp(0, layer.history.length);
+    final Object? last = idx > 0 ? layer.history[idx - 1] : null;
+    return (layer.id, idx, layer.history.length, identityHashCode(last));
   }
+
+  Object? _cachedRgbaKey;
+
+  bool _cachedRgbaMatches(ui.Image snapshot) =>
+      cachedRgbaData != null &&
+      cachedRgbaWidth == snapshot.width &&
+      cachedRgbaHeight == snapshot.height &&
+      _cachedRgbaKey != null &&
+      _cachedRgbaKey == _activeLayerPixelKey();
 
   ui.Image? generateSnapshotSync([Size? customSize]) {
     final Size? size = customSize ?? drawConfig.value.size;
@@ -1282,7 +1243,8 @@ class DrawingController extends ChangeNotifier {
   /// 预先准备画板快照（当切换到模糊/涂抹工具时调用）
   void prepareSnapshot() {
     if (drawConfig.value.size != null) {
-      final ui.Image? snapshot = generateSnapshotSync(drawConfig.value.size);
+      final ui.Image? snapshot =
+          generateActiveLayerSnapshotSync(drawConfig.value.size);
       if (snapshot != null) {
         if (cachedImage != null && cachedImage != snapshot) {
           try {
@@ -1290,13 +1252,16 @@ class DrawingController extends ChangeNotifier {
           } catch (_) {}
         }
         cachedImage = snapshot;
+        final Object? key = _activeLayerPixelKey();
         snapshot.toByteData(format: ui.ImageByteFormat.rawRgba).then((
           ByteData? data,
         ) {
-          if (data != null) {
+          // Drop the result if the layer changed while it was read.
+          if (data != null && key == _activeLayerPixelKey()) {
             cachedRgbaData = data.buffer.asUint8List();
             cachedRgbaWidth = snapshot.width;
             cachedRgbaHeight = snapshot.height;
+            _cachedRgbaKey = key;
           }
         });
       }
@@ -2095,24 +2060,15 @@ class DrawingController extends ChangeNotifier {
       blur.onRepaint = () {
         _refresh();
       };
-      final bool blurLocked = activeLayer.value?.alphaLock ?? false;
-      blur.alphaLock = blurLocked ? RasterAlphaLock() : null;
+      blur.alphaLock =
+          (activeLayer.value?.alphaLock ?? false) ? RasterAlphaLock() : null;
       final Size? canvasSize = drawConfig.value.size;
-      if (canvasSize != null && blurLocked) {
-        _requestActiveLayerAlpha(canvasSize, (mask) {
-          blur.setAlphaLockMask(mask);
-          _afterLateAlphaLockMask(blur, blur.rgbaData, blur.rgbaWidth,
-              blur.rgbaHeight);
-        });
-      }
       if (canvasSize != null) {
         blur.canvasSize = canvasSize;
-        final ui.Image? snapshot = generateSnapshotSync(canvasSize);
+        final ui.Image? snapshot = generateActiveLayerSnapshotSync(canvasSize);
         if (snapshot != null) {
           blur.setImageData(snapshot, canvasSize);
-          if (cachedRgbaData != null &&
-              cachedRgbaWidth == snapshot.width &&
-              cachedRgbaHeight == snapshot.height) {
+          if (_cachedRgbaMatches(snapshot)) {
             blur.setRgbaData(
               cachedRgbaData!,
               cachedRgbaWidth!,
@@ -2138,24 +2094,15 @@ class DrawingController extends ChangeNotifier {
       smudge.onRepaint = () {
         _refresh();
       };
-      final bool smudgeLocked = activeLayer.value?.alphaLock ?? false;
-      smudge.alphaLock = smudgeLocked ? RasterAlphaLock() : null;
+      smudge.alphaLock =
+          (activeLayer.value?.alphaLock ?? false) ? RasterAlphaLock() : null;
       final Size? canvasSize = drawConfig.value.size;
-      if (canvasSize != null && smudgeLocked) {
-        _requestActiveLayerAlpha(canvasSize, (mask) {
-          smudge.setAlphaLockMask(mask);
-          _afterLateAlphaLockMask(smudge, smudge.rgbaData, smudge.rgbaWidth,
-              smudge.rgbaHeight);
-        });
-      }
       if (canvasSize != null) {
         smudge.canvasSize = canvasSize;
-        final ui.Image? snapshot = generateSnapshotSync(canvasSize);
+        final ui.Image? snapshot = generateActiveLayerSnapshotSync(canvasSize);
         if (snapshot != null) {
           smudge.setImageData(snapshot, canvasSize);
-          if (cachedRgbaData != null &&
-              cachedRgbaWidth == snapshot.width &&
-              cachedRgbaHeight == snapshot.height) {
+          if (_cachedRgbaMatches(snapshot)) {
             smudge.setRgbaData(
               cachedRgbaData!,
               cachedRgbaWidth!,
@@ -3083,7 +3030,19 @@ class DrawingController extends ChangeNotifier {
         // 修剪历史记录，防止内存无限增长
         _trimHistoryIfNeeded(currentLayer);
         if (isSmudge || isBlur) {
+          // Keep the committed pixels for the next smudge/blur stroke on this
+          // layer (keyed to the layer state, so they are never reused for a
+          // different layer or after any other edit).
+          final Uint8List? keepRgba = intercepted ? null : cachedRgbaData;
+          final int? keepW = cachedRgbaWidth;
+          final int? keepH = cachedRgbaHeight;
           _invalidateRasterCache();
+          if (keepRgba != null) {
+            cachedRgbaData = keepRgba;
+            cachedRgbaWidth = keepW;
+            cachedRgbaHeight = keepH;
+            _cachedRgbaKey = _activeLayerPixelKey();
+          }
         } else if (!intercepted) {
           if (hadFutureTrim ||
               committedItem is FillContent ||
