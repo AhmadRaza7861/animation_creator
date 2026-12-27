@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import 'project_bundle_service.dart';
 import 'package:flutter/painting.dart';
 import '../../../../core/utils/app_path_provider.dart';
 import '../../../../core/utils/foreground_gate.dart';
@@ -604,6 +605,55 @@ class ProjectRepository {
       debugPrint('Error backfilling thumbnail for $projectId: $e');
       return null;
     }
+  }
+
+  /// Writes a portable `.clipax` copy of the project into a fresh temp folder
+  /// and returns its path (for the share sheet). Waits for in-flight saves.
+  Future<String> exportProjectBundle(String projectId) async {
+    final ProjectData? data = await loadProject(projectId);
+    if (data == null) throw Exception('Project not found');
+    final Directory dir = await _getProjectDirectory(projectId);
+    final Directory docs = await AppPathProvider.getSafeDocumentsDirectory();
+    final Directory temp = await AppPathProvider.getSafeTempDirectory();
+    final String outDir = '${temp.path}/clipax_share_${DateTime.now().millisecondsSinceEpoch}';
+    final String name = ProjectBundleService.safeFileName(data.meta.title, fallback: 'Clipax_Project');
+    return ProjectBundleService.exportBundle(
+      state: data.state,
+      meta: data.meta.toJson(),
+      outPath: '$outDir/$name.${ProjectBundleService.fileExtension}',
+      thumbPath: '${dir.path}/thumb.png',
+      allowedRoots: <String>{docs.parent.path, temp.parent.path, docs.path, temp.path}.toList(),
+    );
+  }
+
+  /// Imports a `.clipax` bundle as a NEW project (never overwrites one).
+  /// Throws [ProjectBundleException] for files that aren't valid bundles.
+  Future<ProjectMeta> importProjectBundle(String bundlePath) async {
+    final Directory root = await _getProjectsDirectory();
+    final Directory docs = await AppPathProvider.getSafeDocumentsDirectory();
+    final Directory staging = Directory('${docs.path}/.clipax_import');
+    // Leftovers of an import that was killed half-way.
+    try {
+      if (await staging.exists()) {
+        final DateTime cutoff = DateTime.now().subtract(const Duration(hours: 1));
+        await for (final FileSystemEntity e in staging.list(followLinks: false)) {
+          if ((await e.stat()).modified.isBefore(cutoff)) {
+            await e.delete(recursive: true);
+          }
+        }
+      }
+    } catch (_) {}
+    final String id = _uuid.v4();
+    final Map<String, dynamic> metaJson = await _withProjectLock(
+      id,
+      () => ProjectBundleService.importBundle(
+        bundlePath: bundlePath,
+        projectsRoot: root.path,
+        stagingRoot: staging.path,
+        newId: id,
+      ),
+    );
+    return ProjectMeta.fromJson(metaJson);
   }
 
   Future<void> deleteProject(String projectId) =>

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../../../main.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -12,6 +14,8 @@ import '../../../../services/addHelper/ad_maniget.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/utils/app_path_provider.dart';
 import '../../data/project_repository.dart';
+import '../../data/project_bundle_service.dart';
+import '../../../../services/addHelper/raster_idle.dart';
 import '../../domain/project_model.dart';
 import '../../domain/project_sort.dart';
 import '../widgets/project_card.dart';
@@ -368,6 +372,111 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
       debugPrint('Error duplicating project: $e');
     }
     _loadProjects();
+  }
+
+  Future<void> _shareProject(ProjectMeta project) async {
+    AppDialogs.showProgressDialog(context, message: context.tr('preparingProject'));
+    String? path;
+    Object? error;
+    try {
+      path = await widget.repository.exportProjectBundle(project.id);
+    } catch (e) {
+      error = e;
+      debugPrint('Error exporting project bundle: $e');
+    }
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    if (path == null) {
+      await AppDialogs.showNoticeDialog(
+        context,
+        title: context.tr('shareProject'),
+        message: error is ProjectBundleException
+            ? context.tr(error.code)
+            : context.tr('bundleErrorGeneric'),
+        isError: true,
+      );
+      return;
+    }
+    AnalyticsService.instance.logShareClicked(contentType: 'project_bundle', format: 'clipax');
+    await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
+    await Share.shareXFiles(
+      [XFile(path, mimeType: 'application/zip')],
+      subject: project.title,
+      text: '${project.title} — Clipax',
+    );
+  }
+
+  Future<void> _importProject() async {
+    String? pickedPath;
+    try {
+      await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
+      final result = await FilePickerPlatform.instance.pickFiles(type: FileType.any);
+      if (result.isNotEmpty) pickedPath = result.first.path;
+    } catch (e) {
+      debugPrint('Import pick failed: $e');
+    }
+    if (pickedPath == null || !mounted) return;
+
+    AppDialogs.showProgressDialog(context, message: context.tr('importingProject'));
+    ProjectMeta? imported;
+    Object? error;
+    try {
+      imported = await widget.repository.importProjectBundle(pickedPath);
+    } catch (e) {
+      error = e;
+      debugPrint('Error importing project bundle: $e');
+    }
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    if (imported == null) {
+      await AppDialogs.showNoticeDialog(
+        context,
+        title: context.tr('importProject'),
+        message: error is ProjectBundleException
+            ? context.tr(error.code)
+            : context.tr('bundleErrorGeneric'),
+        isError: true,
+      );
+      return;
+    }
+    await _loadProjects();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 3),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF2A2533),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        content: Text(
+          context.tr('projectImported', {'title': imported.title}),
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImportButton() {
+    return Tooltip(
+      message: context.tr('importProject'),
+      child: Semantics(
+        button: true,
+        label: context.tr('importProject'),
+        child: GestureDetector(
+          key: const ValueKey('import_project_button'),
+          onTap: _importProject,
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: ColorConstants.primary.withValues(alpha: 0.08),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.file_download_outlined, size: 17, color: ColorConstants.primary),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteProject(ProjectMeta project) async {
@@ -1062,16 +1171,22 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
               size: 20,
             ),
             const SizedBox(width: 6),
-            Text(
-              context.tr('recentProjects'),
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: ColorConstants.darkText,
-                letterSpacing: -0.3,
+            Expanded(
+              child: Text(
+                context.tr('recentProjects'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: ColorConstants.darkText,
+                  letterSpacing: -0.3,
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
+            _buildImportButton(),
+            if (_projects.isNotEmpty) const SizedBox(width: 8),
             if (_projects.isNotEmpty)
               GestureDetector(
                 onTap: () {
@@ -1134,6 +1249,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
                 onRename: () => _renameProject(project),
                 onDuplicate: () => _duplicateProject(project),
                 onDelete: () => _deleteProject(project),
+                onShare: () => _shareProject(project),
               );
             },
           ),
@@ -1159,11 +1275,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
           // Header
           Row(
             children: [
-              Column(
+              Expanded(
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     context.tr('allProjects'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.w900,
@@ -1174,6 +1293,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
                   const SizedBox(height: 2),
                   Text(
                     context.tr('animationsInStudio', {'count': '${_projects.length}'}),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -1182,7 +1303,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
                   ),
                 ],
               ),
-              const Spacer(),
+              ),
+              const SizedBox(width: 8),
+              _buildImportButton(),
+              const SizedBox(width: 8),
               // Quick New Project Button
               GestureDetector(
                 onTap: _createNewProject,
@@ -1302,6 +1426,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> with RouteAware {
                           onRename: () => _renameProject(project),
                           onDuplicate: () => _duplicateProject(project),
                           onDelete: () => _deleteProject(project),
+                          onShare: () => _shareProject(project),
                         );
                       },
                     ),

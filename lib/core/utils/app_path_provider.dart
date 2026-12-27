@@ -174,6 +174,7 @@ class AppPathProvider {
   static const List<String> _tempWorkDirPrefixes = <String>[
     'export_frames_',
     'video_frames_',
+    'clipax_share_',
   ];
 
   /// Deletes leftover export/import work folders older than [olderThan].

@@ -30,6 +30,8 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
   VideoPlayerController? _videoController;
   bool _isVideoInitialized = false;
   bool _isGif = false;
+  bool _isPng = false;
+  List<File> _pngFrames = const [];
   bool _isSaving = false;
   bool _isSaved = false;
 
@@ -38,7 +40,10 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
     super.initState();
     AnalyticsService.instance.logScreenView(screenName: 'ShareMovieScreen');
     _isGif = widget.filePath.toLowerCase().endsWith('.gif');
-    if (!_isGif) {
+    _isPng = widget.filePath.toLowerCase().endsWith('.zip');
+    if (_isPng) {
+      _pngFrames = MovieExportService.pngSequenceFrames(widget.filePath);
+    } else if (!_isGif) {
       _initVideo();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -95,6 +100,7 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
   }
 
   void _openFullscreenPlayer() async {
+    if (_isPng) return;
     final bool wasPlaying = _videoController?.value.isPlaying ?? false;
     _videoController?.pause();
     await Navigator.push(
@@ -122,7 +128,12 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
       final bool isGifFormat = widget.options.format.toUpperCase() == 'GIF' ||
           widget.filePath.toLowerCase().endsWith('.gif');
 
-      if (isGifFormat) {
+      if (_isPng) {
+        if (_pngFrames.isEmpty) throw Exception('No frames found');
+        for (final f in _pngFrames) {
+          await Gal.putImage(f.path, album: 'Clipax');
+        }
+      } else if (isGifFormat) {
         await Gal.putImage(widget.filePath, album: 'Clipax');
       } else {
         await Gal.putVideo(widget.filePath, album: 'Clipax');
@@ -214,7 +225,7 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
 
   Future<void> _shareGeneric() async {
     AnalyticsService.instance.logShareClicked(
-      contentType: 'animation_video',
+      contentType: _isPng ? 'animation_png_frames' : 'animation_video',
       format: widget.options.format,
     );
     await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
@@ -227,7 +238,7 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isPlaying = _isGif ? true : (_videoController?.value.isPlaying ?? false);
+    final bool isPlaying = (_isGif || _isPng) ? true : (_videoController?.value.isPlaying ?? false);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -295,7 +306,13 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
                             fit: StackFit.expand,
                             children: [
                               // Background Video / Image Thumbnail
-                              if (_isGif)
+                              if (_isPng)
+                                (_pngFrames.isNotEmpty
+                                    ? Image.file(_pngFrames.first, fit: BoxFit.contain)
+                                    : const Center(
+                                        child: Icon(Icons.photo_library_outlined, color: Colors.white54, size: 48),
+                                      ))
+                              else if (_isGif)
                                 Image.file(
                                   File(widget.filePath),
                                   fit: BoxFit.contain,
@@ -414,7 +431,35 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
                                 ),
                               ),
 
-                              // Bottom-left Fullscreen Button
+                              // Bottom-left Fullscreen Button (frame count for PNG)
+                              if (_isPng)
+                                Positioned(
+                                  bottom: 12,
+                                  left: 14,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.layers_outlined, color: Colors.white, size: 14),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '${_pngFrames.length} PNG • ZIP',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              else
                               Positioned(
                                 bottom: 12,
                                 left: 14,
@@ -579,6 +624,15 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
                       ),
                     ),
 
+                    if (_isPng) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        context.tr('pngFramesShareHint'),
+                        style: const TextStyle(fontSize: 13, color: ColorConstants.mediumText, height: 1.35),
+                      ),
+                    ],
+
+                    if (!_isPng) ...[
                     const SizedBox(height: 28),
 
                     // SHARE DESTINATION Section Header
@@ -660,6 +714,7 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
                         ],
                       ),
                     ),
+                    ],
                   ],
                 ),
               ),

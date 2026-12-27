@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:archive/archive_io.dart';
 import 'package:flutter/material.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
@@ -21,7 +23,7 @@ import '../../audio/domain/models/audio_clip.dart';
 
 class ExportOptions {
   final String movieName;
-  final String format; // 'MP4' or 'GIF'
+  final String format; // 'MP4', 'GIF' or 'PNG' (zip of frame images)
   final Size outputSize;
   final int fps;
   final bool transparentBackground;
@@ -79,8 +81,11 @@ class MovieExportService {
       final int fps = options.fps > 0 ? options.fps : 12;
       final int totalFrames = canvases.length;
 
-      // If user only created 1 frame, write fps frames (1 full second) so FFmpeg has a valid sequence
-      final int renderCount = totalFrames == 1 ? fps : totalFrames;
+      final bool isPngSequence = options.format.toUpperCase() == 'PNG';
+      // If user only created 1 frame, write fps frames (1 full second) so FFmpeg has a valid sequence.
+      // A PNG sequence needs every frame exactly once.
+      final int renderCount = (totalFrames == 1 && !isPngSequence) ? fps : totalFrames;
+      final double renderShare = isPngSequence ? 0.85 : 0.45;
 
       // 2. Render each canvas frame to PNG
       for (int i = 0; i < renderCount; i++) {
@@ -108,12 +113,23 @@ class MovieExportService {
         final File frameFile = File('${framesDir.path}/frame_$frameIndexStr.png');
         await frameFile.writeAsBytes(pngBytes);
 
-        final double frameProgress = 0.05 + (0.45 * (i + 1) / renderCount);
+        final double frameProgress = 0.05 + (renderShare * (i + 1) / renderCount);
         onProgress(frameProgress, 'Rendering frame ${i + 1}/$renderCount...');
       }
 
       if (isCancelled != null && isCancelled()) {
         throw Exception('Export cancelled');
+      }
+
+      if (isPngSequence) {
+        onProgress(0.92, 'Packing PNG frames...');
+        final String zipPath = await packPngSequence(
+          framesDir: framesDir,
+          exportDir: await _getExportDirectory(),
+          movieName: options.movieName,
+        );
+        onProgress(1.0, 'Complete!');
+        return zipPath;
       }
 
       onProgress(0.55, 'Encoding ${options.format}...');
@@ -518,6 +534,73 @@ class MovieExportService {
       final String mixInputs = List.generate(activeClipsWithVol.length, (i) => '[a$i]').join('');
       return '${filterChains.join(';')};${mixInputs}amix=inputs=${activeClipsWithVol.length}:dropout_transition=0:normalize=0[aout]';
     }
+  }
+
+  /// Moves rendered `frame_XXXX.png` files from [framesDir] into a folder in
+  /// [exportDir] and zips them (stored, PNG is already compressed) on a
+  /// background isolate. Returns the zip path; the unzipped frames stay next
+  /// to it in `<zip path without .zip>/` so they can be saved to the gallery.
+  static Future<String> packPngSequence({
+    required Directory framesDir,
+    required Directory exportDir,
+    required String movieName,
+  }) async {
+    final String base = '${exportDir.path}/${pngSequenceBaseName(movieName)}';
+    final Directory outDir = Directory(base);
+    if (await outDir.exists()) await outDir.delete(recursive: true);
+    await outDir.create(recursive: true);
+
+    final frames = framesDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.png'))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    if (frames.isEmpty) throw Exception('No frames to export.');
+    for (final f in frames) {
+      final name = f.uri.pathSegments.last;
+      try {
+        await f.rename('${outDir.path}/$name');
+      } on FileSystemException {
+        await f.copy('${outDir.path}/$name');
+      }
+    }
+
+    final String zipPath = '$base.zip';
+    final String dirPath = outDir.path;
+    await Isolate.run(() async {
+      final encoder = ZipFileEncoder();
+      await encoder.zipDirectory(
+        Directory(dirPath),
+        filename: zipPath,
+        level: ZipFileEncoder.store,
+      );
+    });
+    return zipPath;
+  }
+
+  /// File-system safe `<name>_frames_<stamp>` used for PNG sequence exports.
+  static String pngSequenceBaseName(String movieName, {DateTime? now}) {
+    String safe = movieName
+        .replaceAll(RegExp(r'[^\w\s\.-]'), '_')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_');
+    if (safe.isEmpty || safe.replaceAll('.', '').isEmpty) safe = 'Clipax_Animation';
+    final String stamp = (now ?? DateTime.now()).millisecondsSinceEpoch.toString().substring(7);
+    return '${safe}_frames_$stamp';
+  }
+
+  /// Frame images of a PNG-sequence export (the folder next to its zip).
+  static List<File> pngSequenceFrames(String zipPath) {
+    if (!zipPath.toLowerCase().endsWith('.zip')) return const [];
+    final dir = Directory(zipPath.substring(0, zipPath.length - 4));
+    if (!dir.existsSync()) return const [];
+    return dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.png'))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
   }
 
   static Future<Directory> _getExportDirectory() async {
