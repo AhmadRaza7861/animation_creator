@@ -8,6 +8,7 @@ import '../../../package_code/src/draw_path/draw_path.dart';
 import '../../../package_code/src/drawing_controller.dart';
 import '../../../package_code/src/paint_contents/freehand_line.dart' as brush;
 import '../../../package_code/src/paint_contents/layer_data.dart';
+import '../../../package_code/src/helper/layer_compositor.dart';
 import '../../../package_code/src/paint_contents/paint_content_decoder.dart';
 import '../../../package_code/src/paint_extension/ex_offset.dart';
 import '../../../package_code/src/paint_extension/ex_paint.dart';
@@ -142,6 +143,7 @@ class AutoBetweenPlan {
             opacityA: layerA.opacity,
             opacityB: layerB.opacity,
             blendMode: layerA.blendMode,
+            clipToBelow: layerA.clipToBelow,
             interpolators: built.interpolators,
           ),
         );
@@ -160,6 +162,7 @@ class AutoBetweenPlan {
               opacityA: layerA.opacity,
               opacityB: 0.0,
               blendMode: layerA.blendMode,
+              clipToBelow: layerA.clipToBelow,
               interpolators: interps,
             ),
           );
@@ -186,6 +189,7 @@ class AutoBetweenPlan {
             opacityA: 0.0,
             opacityB: layerB.opacity,
             blendMode: layerB.blendMode,
+            clipToBelow: layerB.clipToBelow,
             interpolators: interps,
           ),
         );
@@ -256,6 +260,7 @@ class AutoBetweenPlan {
           isLocked: lp.isLocked,
           opacity: opacity,
           blendMode: lp.blendMode,
+          clipToBelow: lp.clipToBelow,
           history: history,
           currentIndex: history.length,
           sessionStartIndex: history.length,
@@ -269,15 +274,23 @@ class AutoBetweenPlan {
   /// Paints the interpolated frame directly onto [canvas] for zero-allocation live previews.
   void paintPreview(Canvas canvas, Size canvasSize, double t) {
     final double clampedT = t.clamp(0.0, 1.0);
-    for (int i = _layerPlans.length - 1; i >= 0; i--) {
+    // Built top-first like real layers so clipping masks composite correctly.
+    final List<LayerData> previewLayers = [];
+    for (int i = 0; i < _layerPlans.length; i++) {
       final _LayerTweenPlan lp = _layerPlans[i];
-      if (!lp.isVisible) continue;
       final double opacity =
           (ui.lerpDouble(lp.opacityA, lp.opacityB, clampedT) ?? 1.0).clamp(
             0.0,
             1.0,
           );
-      if (opacity <= 0.002) continue;
+      if (!lp.isVisible || opacity <= 0.002) {
+        previewLayers.add(LayerData(
+          id: 'preview_$i',
+          isVisible: false,
+          clipToBelow: lp.clipToBelow,
+        ));
+        continue;
+      }
 
       final List<PaintContent> items = [];
       for (final _ItemInterpolator interp in lp.interpolators) {
@@ -288,25 +301,24 @@ class AutoBetweenPlan {
         if (item != null) items.add(item);
       }
 
-      final LayerData tempLayer = LayerData(
+      previewLayers.add(LayerData(
         id: 'preview_$i',
         name: lp.name,
         isVisible: true,
         opacity: opacity,
         blendMode: lp.blendMode,
+        clipToBelow: lp.clipToBelow,
         history: items,
         currentIndex: items.length,
-      );
-
-      canvas.saveLayer(
-        Offset.zero & canvasSize,
-        Paint()
-          ..blendMode = lp.blendMode
-          ..color = Colors.white.withValues(alpha: opacity),
-      );
-      tempLayer.drawHistory(canvas, canvasSize, false);
-      canvas.restore();
+      ));
     }
+
+    compositeLayers(
+      canvas,
+      Offset.zero & canvasSize,
+      previewLayers,
+      drawContent: (c, layer) => layer.drawHistory(c, canvasSize, false),
+    );
   }
 }
 
@@ -317,9 +329,11 @@ class _LayerTweenPlan {
   final double opacityA;
   final double opacityB;
   final BlendMode blendMode;
+  final bool clipToBelow;
   final List<_ItemInterpolator> interpolators;
 
   const _LayerTweenPlan({
+    this.clipToBelow = false,
     required this.name,
     required this.isVisible,
     required this.isLocked,

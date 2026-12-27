@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../../package_code/paint_contents.dart';
 import '../../../package_code/src/paint_contents/layer_data.dart';
+import '../../../package_code/src/helper/layer_compositor.dart';
 import '../../../package_code/src/paint_contents/paint_content_decoder.dart';
 import '../../../package_code/src/ruler/mirror_content.dart';
 import '../../../package_code/src/ruler/radial_content.dart';
@@ -66,23 +67,17 @@ class ProjectThumbnailHelper {
 
     // 2. Canvas layers (bottom-to-top)
     canvas.saveLayer(Offset.zero & canvasSize, Paint());
-    for (int i = layers.length - 1; i >= 0; i--) {
-      final layer = layers[i];
-      final bool isGuide =
-          layer.isGuide || layer.name == 'Stencil Guide' || layer.name.contains('Guide');
-      if (!layer.isVisible || (!includeGuideLayers && isGuide)) {
-        continue;
-      }
-
-      canvas.saveLayer(
-        Offset.zero & canvasSize,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withValues(alpha: layer.opacity.clamp(0.0, 1.0)),
-      );
-      layer.drawHistory(canvas, canvasSize, false);
-      canvas.restore();
-    }
+    compositeLayers(
+      canvas,
+      Offset.zero & canvasSize,
+      layers,
+      skip: (layer) {
+        final bool isGuide =
+            layer.isGuide || layer.name == 'Stencil Guide' || layer.name.contains('Guide');
+        return !includeGuideLayers && isGuide;
+      },
+      drawContent: (c, layer) => layer.drawHistory(c, canvasSize, false),
+    );
 
     overlayPainter?.call(canvas, canvasSize);
     canvas.restore();
@@ -358,6 +353,7 @@ class ProjectThumbnailHelper {
           name: name,
           isVisible: lRaw['isVisible'] as bool? ?? true,
           isLocked: lRaw['isLocked'] as bool? ?? false,
+          clipToBelow: lRaw['clipToBelow'] as bool? ?? false,
           isGuide:
               (lRaw['isGuide'] as bool?) ??
               (name == 'Stencil Guide' || name.contains('Guide')),

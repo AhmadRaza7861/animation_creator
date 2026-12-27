@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 
 import 'drawing_controller.dart';
 import '../paint_contents.dart';
-import 'paint_contents/layer_data.dart' show drawContentHonoringAlphaLock;
+import 'helper/layer_compositor.dart';
+import 'paint_contents/layer_data.dart'
+    show LayerData, drawContentHonoringAlphaLock, isAlphaLockedContent;
 
 /// 绘图板组件
 ///
@@ -258,6 +260,12 @@ class _UpPainter extends CustomPainter {
       return;
     }
 
+    final ({int top, int base})? liveGroup = controller.liveClipGroup;
+    if (liveGroup != null) {
+      _paintLiveClipGroup(canvas, size, liveGroup);
+      return;
+    }
+
     final PaintContent? activeDrawing = controller.drawingContent;
     final bool isSmudgeActive = activeDrawing is SmudgeContent;
     final bool isBlurActive = activeDrawing is BlurContent;
@@ -335,6 +343,58 @@ class _UpPainter extends CustomPainter {
         canvas.restore();
       } else {
         controller.drawActiveContentCached(canvas, size, activePaintContent);
+      }
+    }
+  }
+
+  /// Stroke on a layer in a clip group: draw the group (with the live
+  /// stroke inside the active layer) and every layer above it, so the stroke
+  /// is clipped and stays under the layers above while drawing.
+  void _paintLiveClipGroup(
+    Canvas canvas,
+    Size size,
+    ({int top, int base}) group,
+  ) {
+    final LayerData? activeLayer = controller.activeLayer.value;
+    compositeLayers(
+      canvas,
+      Offset.zero & size,
+      controller.layers,
+      bottom: group.base,
+      drawContent: (c, layer) {
+        if (layer == activeLayer) {
+          _drawActiveLayerLive(c, size, layer);
+        } else {
+          controller.drawLayerCached(c, size, layer, true);
+        }
+      },
+    );
+  }
+
+  /// The active layer's pixels including the stroke in progress (no
+  /// compositing; the caller isolates the layer).
+  void _drawActiveLayerLive(Canvas canvas, Size size, LayerData layer) {
+    final PaintContent? active = controller.drawingContent;
+    if (active is SmudgeContent &&
+        (active.liveImage != null || active.image != null)) {
+      active.draw(canvas, size, false);
+      return;
+    }
+    if (active is BlurContent &&
+        (active.liveImage != null || active.image != null)) {
+      active.draw(canvas, size, false);
+      return;
+    }
+    controller.drawLayerCached(canvas, size, layer, false);
+    if (controller.eraserContent != null) {
+      controller.eraserContent!.draw(canvas, size, false);
+    } else if (active != null &&
+        active is! SmudgeContent &&
+        active is! BlurContent) {
+      if (isAlphaLockedContent(active)) {
+        drawContentHonoringAlphaLock(active, canvas, size, false);
+      } else {
+        controller.drawActiveContentCached(canvas, size, active);
       }
     }
   }
@@ -437,27 +497,21 @@ class _DeepPainter extends CustomPainter {
 
     canvas.saveLayer(Offset.zero & size, layerPaint);
 
-    for (int i = frameController.layers.length - 1; i >= 0; i--) {
-      final layer = frameController.layers[i];
-      if (!layer.isVisible) continue;
-      if (layer.name == 'Video Layer' || layer.id.startsWith('video_layer_'))
-        continue;
-
-      canvas.saveLayer(
-        Offset.zero & size,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withOpacity(layer.opacity),
-      );
+    compositeLayers(
+      canvas,
+      Offset.zero & size,
+      frameController.layers,
+      skip: (layer) =>
+          layer.name == 'Video Layer' || layer.id.startsWith('video_layer_'),
       // Use the frame's cached raster (one image) instead of replaying every
       // stroke. With Impeller this layer is re-rasterised on every frame
       // while the user draws, so replaying a detailed neighbour frame made
       // drawing lag (~17 fps vs ~41 fps on a Galaxy A10). drawLayerCached
       // falls back to drawHistory when no cache exists yet (and bakes one)
       // or when the layer has images still loading — same output either way.
-      frameController.drawLayerCached(canvas, size, layer, true);
-      canvas.restore();
-    }
+      drawContent: (c, layer) =>
+          frameController.drawLayerCached(c, size, layer, true),
+    );
 
     canvas.restore();
   }
@@ -477,14 +531,23 @@ class _DeepPainter extends CustomPainter {
 
     final activeLayer = controller.activeLayer.value;
 
-    int totalContents = controller.layers.fold(0, (sum, layer) {
-      if (!layer.isVisible) return sum;
-      if (isModifierActive && layer == activeLayer)
-        return sum; // Skipped, rendered by _UpPainter
-      return sum + layer.currentIndex;
-    });
+    // Stroke inside a clip group: _UpPainter draws the group and every layer
+    // above it; this painter only draws the layers below the group's base.
+    final ({int top, int base})? liveGroup = controller.liveClipGroup;
+    final int firstDrawn = liveGroup == null ? 0 : liveGroup.base + 1;
+    final bool skipsLayers = isModifierActive || liveGroup != null;
+    bool skippedHere(LayerData layer) =>
+        liveGroup == null && isModifierActive && layer == activeLayer;
 
-    if (totalContents == 0 && !isModifierActive) {
+    int totalContents = 0;
+    for (int i = firstDrawn; i < controller.layers.length; i++) {
+      final layer = controller.layers[i];
+      if (!layer.isVisible) continue;
+      if (skippedHere(layer)) continue; // Skipped, rendered by _UpPainter
+      totalContents += layer.currentIndex;
+    }
+
+    if (totalContents == 0 && !skipsLayers) {
       return;
     }
 
@@ -492,7 +555,7 @@ class _DeepPainter extends CustomPainter {
 
     // 检查缓存是否有效：尺寸相同、历史索引相同且不为空（修改器激活或有未水合图片时跳过缓存）
     final bool cacheValid =
-        !isModifierActive &&
+        !skipsLayers &&
         !hasPendingImages &&
         controller.lastRenderedSize == size &&
         controller.lastTotalIndex == controller.totalCurrentIndex &&
@@ -507,9 +570,10 @@ class _DeepPainter extends CustomPainter {
     final Canvas recCanvas = Canvas(recorder, Offset.zero & size);
 
     bool needsRootSaveLayer = false;
-    for (final layer in controller.layers) {
+    for (int i = firstDrawn; i < controller.layers.length; i++) {
+      final layer = controller.layers[i];
       if (!layer.isVisible) continue;
-      if (isModifierActive && layer == activeLayer) continue;
+      if (skippedHere(layer)) continue;
       if (!controller.canDrawLayerWithoutSaveLayer(layer, size)) {
         needsRootSaveLayer = true;
         break;
@@ -520,32 +584,18 @@ class _DeepPainter extends CustomPainter {
       recCanvas.saveLayer(Offset.zero & size, Paint());
     }
 
-    for (int i = controller.layers.length - 1; i >= 0; i--) {
-      final layer = controller.layers[i];
-      if (!layer.isVisible) continue;
+    compositeLayers(
+      recCanvas,
+      Offset.zero & size,
+      controller.layers,
+      top: firstDrawn,
       // 如果当前是修改器激活状态，活跃图层由 _UpPainter 独立渲染，避免与底层重复或造成透明镂空穿透
-      if (isModifierActive && layer == activeLayer) continue;
-
-      final bool needsLayerSave =
-          layer.opacity < 1.0 ||
-          layer.blendMode != BlendMode.srcOver ||
-          !controller.canDrawLayerWithoutSaveLayer(layer, size);
-
-      if (needsLayerSave) {
-        recCanvas.saveLayer(
-          Offset.zero & size,
-          Paint()
-            ..blendMode = layer.blendMode
-            ..color = Colors.white.withValues(alpha: layer.opacity),
-        );
-      }
-
-      controller.drawLayerCached(recCanvas, size, layer, true);
-
-      if (needsLayerSave) {
-        recCanvas.restore();
-      }
-    }
+      skip: skippedHere,
+      canDrawDirect: (layer) =>
+          controller.canDrawLayerWithoutSaveLayer(layer, size),
+      drawContent: (c, layer) =>
+          controller.drawLayerCached(c, size, layer, true),
+    );
 
     if (needsRootSaveLayer) {
       recCanvas.restore();
@@ -554,7 +604,7 @@ class _DeepPainter extends CustomPainter {
     final ui.Picture picture = recorder.endRecording();
 
     final ui.Picture? oldPicture = controller.cachedPicture;
-    if (!isModifierActive && !hasPendingImages) {
+    if (!skipsLayers && !hasPendingImages) {
       // 更新缓存版本信息
       controller.lastRenderedSize = size;
       controller.lastTotalIndex = controller.totalCurrentIndex;

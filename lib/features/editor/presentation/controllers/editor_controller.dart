@@ -9,6 +9,7 @@ import '../../../../package_code/src/paint_extension/ex_paint.dart';
 import '../../../../package_code/paint_contents.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/paint_contents/layer_data.dart';
+import '../../../../package_code/src/helper/layer_compositor.dart';
 import '../../../../package_code/src/paint_contents/paint_content_decoder.dart';
 import '../../../../package_code/src/ruler/ruler_config.dart';
 import '../../../projects/data/project_repository.dart';
@@ -1740,6 +1741,7 @@ class EditorController extends ChangeNotifier {
               (lMap['name'] == 'Stencil Guide' ||
                   (lMap['name'] as String? ?? '').contains('Guide')),
           alphaLock: (lMap['alphaLock'] as bool?) ?? false,
+          clipToBelow: (lMap['clipToBelow'] as bool?) ?? false,
           opacity: (lMap['opacity'] as num).toDouble(),
           blendMode: BlendMode.values[lMap['blendMode'] as int],
           history: history,
@@ -2230,18 +2232,12 @@ class EditorController extends ChangeNotifier {
             // Draw vector strokes on top, scaled to thumbnail
             c.save();
             c.scale(scale);
-            for (int i = canvas.layers.length - 1; i >= 0; i--) {
-              final layer = canvas.layers[i];
-              if (!layer.isVisible) continue;
-              c.saveLayer(
-                Offset.zero & canvasSize,
-                Paint()
-                  ..blendMode = layer.blendMode
-                  ..color = Colors.white.withValues(alpha: layer.opacity),
-              );
-              layer.drawHistory(c, canvasSize, false);
-              c.restore();
-            }
+            compositeLayers(
+              c,
+              Offset.zero & canvasSize,
+              canvas.layers,
+              drawContent: (cv, layer) => layer.drawHistory(cv, canvasSize, false),
+            );
             c.restore();
 
             final picture = recorder.endRecording();
@@ -2305,18 +2301,12 @@ class EditorController extends ChangeNotifier {
     c.scale(scale);
 
     c.saveLayer(Offset.zero & size, Paint());
-    for (int i = canvas.layers.length - 1; i >= 0; i--) {
-      final layer = canvas.layers[i];
-      if (!layer.isVisible) continue;
-      c.saveLayer(
-        Offset.zero & size,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withValues(alpha: layer.opacity),
-      );
-      layer.drawHistory(c, size, false);
-      c.restore();
-    }
+    compositeLayers(
+      c,
+      Offset.zero & size,
+      canvas.layers,
+      drawContent: (cv, layer) => layer.drawHistory(cv, size, false),
+    );
     c.restore();
 
     final ui.Picture picture = recorder.endRecording();
@@ -2795,6 +2785,7 @@ class EditorController extends ChangeNotifier {
           isLocked: lMap['isLocked'] as bool,
           isGuide: (lMap['isGuide'] as bool?) ?? false,
           alphaLock: (lMap['alphaLock'] as bool?) ?? false,
+          clipToBelow: (lMap['clipToBelow'] as bool?) ?? false,
           opacity: (lMap['opacity'] as num).toDouble(),
           blendMode: BlendMode.values[lMap['blendMode'] as int],
           history: history,
@@ -3133,6 +3124,8 @@ class EditorController extends ChangeNotifier {
             name: lMap['name'] as String? ?? 'Pasted Layer',
             isVisible: lMap['isVisible'] as bool? ?? true,
             isLocked: false,
+            alphaLock: (lMap['alphaLock'] as bool?) ?? false,
+            clipToBelow: (lMap['clipToBelow'] as bool?) ?? false,
             opacity: (lMap['opacity'] as num?)?.toDouble() ?? 1.0,
             blendMode: BlendMode.values[(lMap['blendMode'] as int?) ?? 0],
             history: history,

@@ -19,6 +19,7 @@ import 'paint_contents/fill.dart';
 import 'paint_contents/layer_data.dart';
 import 'paint_extension/ex_paint.dart';
 import 'helper/flood_fill.dart';
+import 'helper/layer_compositor.dart';
 import 'paint_contents/eyedropper.dart';
 import 'paint_contents/blur.dart';
 import 'paint_contents/smudge.dart';
@@ -748,6 +749,26 @@ class DrawingController extends ChangeNotifier {
     return active != null && isAlphaLockedContent(active);
   }
 
+  /// While a paint stroke (brush, eraser, smudge, blur) is in progress on a
+  /// layer that belongs to a clip group, that group's index range. The
+  /// surface painter then draws the group plus every layer above it and the
+  /// deep painter only the layers below, so clipping and stacking stay exact
+  /// during the stroke. Null otherwise (selection, fill and eyedropper keep
+  /// the regular path).
+  ({int top, int base})? get liveClipGroup {
+    if (eraserContent == null) {
+      final PaintContent? d = drawingContent;
+      if (d == null || d is Lasso || d is Eyedropper || d is FillContent) {
+        return null;
+      }
+    }
+    final LayerData? active = activeLayer.value;
+    if (active == null) return null;
+    final int index = layers.indexOf(active);
+    if (index < 0) return null;
+    return clipGroupRange(layers, index);
+  }
+
   /// Called when a fill tap is ignored because the active layer's alpha lock
   /// forbids adding pixels there, so the UI can explain why nothing happened.
   VoidCallback? onAlphaLockFillBlocked;
@@ -1137,20 +1158,12 @@ class DrawingController extends ChangeNotifier {
     tempCanvas.saveLayer(Offset.zero & size, Paint());
 
     // 1. Draw all layers (bottom to top) on transparent canvas
-    for (int i = layers.length - 1; i >= 0; i--) {
-      final layer = layers[i];
-      if (!layer.isVisible) continue;
-
-      tempCanvas.saveLayer(
-        Offset.zero & size,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withValues(alpha: layer.opacity),
-      );
-
-      layer.drawHistory(tempCanvas, size, true);
-      tempCanvas.restore();
-    }
+    compositeLayers(
+      tempCanvas,
+      Offset.zero & size,
+      layers,
+      drawContent: (c, layer) => layer.drawHistory(c, size, true),
+    );
 
     // 2. Draw active overlay stickers / text / shapes if present
     activeOverlayPainter?.call(tempCanvas, size);
@@ -2054,7 +2067,7 @@ class DrawingController extends ChangeNotifier {
       }
       newContent.startDraw(startPoint);
       drawingContent = newContent;
-      if (isAlphaLockedContent(newContent)) {
+      if (isAlphaLockedContent(newContent) || liveClipGroup != null) {
         // Like the eraser: the deep painter must drop the active layer so
         // the surface painter can composite it with the live stroke.
         _refresh();
@@ -2190,20 +2203,12 @@ class DrawingController extends ChangeNotifier {
 
       canvas.saveLayer(Offset.zero & size, Paint());
 
-      for (int i = layers.length - 1; i >= 0; i--) {
-        final layer = layers[i];
-        if (!layer.isVisible) continue;
-
-        canvas.saveLayer(
-          Offset.zero & size,
-          Paint()
-            ..blendMode = layer.blendMode
-            ..color = Colors.white.withValues(alpha: layer.opacity),
-        );
-
-        layer.drawHistory(canvas, size, true);
-        canvas.restore();
-      }
+      compositeLayers(
+        canvas,
+        Offset.zero & size,
+        layers,
+        drawContent: (c, layer) => layer.drawHistory(c, size, true),
+      );
 
       canvas.restore();
 
@@ -2509,31 +2514,24 @@ class DrawingController extends ChangeNotifier {
     }
 
     // Draw all layers
-    for (int i = layers.length - 1; i >= 0; i--) {
-      final layer = layers[i];
-      if (!layer.isVisible) continue;
+    compositeLayers(
+      canvas,
+      Offset.zero & size,
+      layers,
+      drawContent: (c, layer) {
+        layer.drawHistory(c, size, false);
 
-      canvas.saveLayer(
-        Offset.zero & size,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withValues(alpha: layer.opacity),
-      );
+        // If this is the active layer and we are erasing, apply it here
+        if (layer == activeLayer.value && eraserContent != null) {
+          eraserContent?.draw(c, size, false);
+        }
 
-      layer.drawHistory(canvas, size, false);
-
-      // If this is the active layer and we are erasing, apply it here
-      if (layer == activeLayer.value && eraserContent != null) {
-        eraserContent?.draw(canvas, size, false);
-      }
-
-      // Alpha-locked strokes must composite inside their own layer.
-      if (layer == activeLayer.value && isAlphaLockStrokeActive) {
-        drawContentHonoringAlphaLock(drawingContent!, canvas, size, false);
-      }
-
-      canvas.restore();
-    }
+        // Alpha-locked strokes must composite inside their own layer.
+        if (layer == activeLayer.value && isAlphaLockStrokeActive) {
+          drawContentHonoringAlphaLock(drawingContent!, c, size, false);
+        }
+      },
+    );
 
     // Active drawing (non-eraser)
     if (drawingContent != null &&
@@ -2617,31 +2615,24 @@ class DrawingController extends ChangeNotifier {
     // Deep layer (History) and Active drawing
     final activeLayer = this.activeLayer.value;
 
-    for (int i = layers.length - 1; i >= 0; i--) {
-      final layer = layers[i];
-      if (!layer.isVisible) continue;
+    compositeLayers(
+      canvas,
+      Offset.zero & size,
+      layers,
+      drawContent: (c, layer) {
+        drawLayerCached(c, size, layer, false);
 
-      canvas.saveLayer(
-        Offset.zero & size,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withValues(alpha: layer.opacity),
-      );
-
-      drawLayerCached(canvas, size, layer, false);
-
-      // If this is the active layer, apply any active drawing or eraser
-      if (layer == activeLayer) {
-        if (drawingContent != null) {
-          drawContentHonoringAlphaLock(drawingContent!, canvas, size, false);
+        // If this is the active layer, apply any active drawing or eraser
+        if (layer == activeLayer) {
+          if (drawingContent != null) {
+            drawContentHonoringAlphaLock(drawingContent!, c, size, false);
+          }
+          if (eraserContent != null) {
+            eraserContent?.draw(c, size, false);
+          }
         }
-        if (eraserContent != null) {
-          eraserContent?.draw(canvas, size, false);
-        }
-      }
-
-      canvas.restore();
-    }
+      },
+    );
 
     // Active sticker or additional overlay
     if (drawOverlay != null) {
@@ -2713,6 +2704,10 @@ class DrawingController extends ChangeNotifier {
     eraserContent = null;
     _pendingAdditionalDraw = null;
     _isDrawingValidContent = false;
+    // A modifier / clip-group stroke made the deep painter skip layers; bring
+    // them back (cheap when its cached picture is still valid).
+    _refresh();
+    _refreshDeep();
     notifyListeners();
   }
 
@@ -2825,6 +2820,9 @@ class DrawingController extends ChangeNotifier {
       _lastPointRaw = null;
       drawingContent = null;
       eraserContent = null;
+      // See cancelDraw: restore layers the deep painter skipped.
+      _refresh();
+      _refreshDeep();
       return;
     }
 
@@ -3257,6 +3255,7 @@ class DrawingController extends ChangeNotifier {
         'isGuide': layer.isGuide,
         // Only written when on, so existing projects serialise unchanged.
         if (layer.alphaLock) 'alphaLock': true,
+        if (layer.clipToBelow) 'clipToBelow': true,
         'opacity': layer.opacity,
         'blendMode': layer.blendMode.index,
         'currentIndex': activeHistory.length,

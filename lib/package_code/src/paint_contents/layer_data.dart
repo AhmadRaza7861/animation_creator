@@ -55,6 +55,7 @@ class LayerData {
     this.isLocked = false,
     this.isGuide = false,
     this.alphaLock = false,
+    this.clipToBelow = false,
     this.opacity = 1.0,
     this.blendMode = BlendMode.srcOver,
     List<PaintContent>? history,
@@ -76,6 +77,10 @@ class LayerData {
 
   /// New strokes only paint over existing pixels (see [isAlphaLockedContent]).
   bool alphaLock;
+
+  /// Clipping mask: this layer only shows where the nearest non-clipped
+  /// layer below it (its base) has pixels. See layer_compositor.dart.
+  bool clipToBelow;
   double opacity;
   BlendMode blendMode;
   
@@ -286,6 +291,7 @@ class LayerData {
     bool? isLocked,
     bool? isGuide,
     bool? alphaLock,
+    bool? clipToBelow,
     double? opacity,
     BlendMode? blendMode,
     List<PaintContent>? history,
@@ -302,6 +308,7 @@ class LayerData {
       isLocked: isLocked ?? this.isLocked,
       isGuide: isGuide ?? this.isGuide,
       alphaLock: alphaLock ?? this.alphaLock,
+      clipToBelow: clipToBelow ?? this.clipToBelow,
       opacity: opacity ?? this.opacity,
       blendMode: blendMode ?? this.blendMode,
       history: newHistory,
