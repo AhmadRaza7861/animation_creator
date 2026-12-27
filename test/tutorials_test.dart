@@ -234,7 +234,7 @@ void main() {
     );
 
     testWidgets(
-      'TemplateDetailScreen shows coach tip, KEY badge, and Onion Skin toggle',
+      'TemplateDetailScreen hides coach tip, shows KEY badge and Onion Skin toggle',
       (tester) async {
         final all = await TutorialsData.loadAllTutorials();
         final lesson = all.firstWhere((t) => t.id == 'stickman_backflip');
@@ -256,8 +256,8 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.text("Animator's Coach Tip"), findsOneWidget);
-        expect(find.text(lesson.animatorsTip), findsOneWidget);
+        // The Animator's Coach Tip card is intentionally hidden on lesson pages.
+        expect(find.text("Animator's Coach Tip"), findsNothing);
         expect(find.text('KEY'), findsWidgets);
 
         // Toggle Onion Skin preview without errors
