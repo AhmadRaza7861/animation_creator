@@ -260,7 +260,7 @@ class _UpPainter extends CustomPainter {
       return;
     }
 
-    final ({int top, int base})? liveGroup = controller.liveClipGroup;
+    final ({int top, int base})? liveGroup = controller.liveStrokeSplit;
     if (liveGroup != null) {
       _paintLiveClipGroup(canvas, size, liveGroup);
       return;
@@ -361,6 +361,11 @@ class _UpPainter extends CustomPainter {
       Offset.zero & size,
       controller.layers,
       bottom: group.base,
+      // Untouched layers above can skip their offscreen buffer when safe;
+      // the live layer always gets one (eraser/alpha-lock need isolation).
+      canDrawDirect: (layer) =>
+          layer != activeLayer &&
+          controller.canDrawLayerWithoutSaveLayer(layer, size),
       drawContent: (c, layer) {
         if (layer == activeLayer) {
           _drawActiveLayerLive(c, size, layer);
@@ -533,7 +538,7 @@ class _DeepPainter extends CustomPainter {
 
     // Stroke inside a clip group: _UpPainter draws the group and every layer
     // above it; this painter only draws the layers below the group's base.
-    final ({int top, int base})? liveGroup = controller.liveClipGroup;
+    final ({int top, int base})? liveGroup = controller.liveStrokeSplit;
     final int firstDrawn = liveGroup == null ? 0 : liveGroup.base + 1;
     final bool skipsLayers = isModifierActive || liveGroup != null;
     bool skippedHere(LayerData layer) =>

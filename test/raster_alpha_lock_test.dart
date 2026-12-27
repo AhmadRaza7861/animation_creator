@@ -47,10 +47,13 @@ void main() {
     expect(pixels[0], px(9, 9, 9, 99));
   });
 
-  test('alphaOf reads the A byte of RGBA', () {
-    final ByteData d = ByteData(8)
-      ..setUint8(3, 7)
-      ..setUint8(7, 250);
-    expect(RasterAlphaLock.alphaOf(d), [7, 250]);
+  test('capture records the pixels and their alpha as the mask', () {
+    final RasterAlphaLock lock = RasterAlphaLock();
+    final Uint32List start = Uint32List.fromList([px(1, 2, 3, 0), px(4, 5, 6, 77)]);
+    lock.capture(start);
+    expect(lock.isReady, isTrue);
+    expect(lock.mask, [0, 77]);
+    start[1] = 0; // later edits to the tool buffer must not alter the copy
+    expect(lock.original![1], px(4, 5, 6, 77));
   });
 }
