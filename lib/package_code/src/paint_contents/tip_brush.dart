@@ -524,7 +524,7 @@ class TipBrush extends FreehandLine {
   ///
   /// Build the tip paint from hardness (lower hardness = stronger blur)
   Paint _tipPaint(Paint source, double radius) {
-    final double sigma = radius * (1 - hardness) * 0.9;
+    final double sigma = (radius * (1 - hardness) * 0.9).clamp(0.0, 12.0);
     return source.copyWith(
       style: PaintingStyle.fill,
       maskFilter: sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null,

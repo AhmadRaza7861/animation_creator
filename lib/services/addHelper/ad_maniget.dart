@@ -402,8 +402,31 @@ class AdManager {
       onAdDismissed?.call();
       return;
     }
+    unawaited(
+      _showRewardedWhenGpuIdle(
+        onAdShowed: onAdShowed,
+        onAdDismissed: onAdDismissed,
+        onAdFailed: onAdFailed,
+        onUserEarnedReward: onUserEarnedReward,
+      ),
+    );
+  }
 
-    _rewardedAd!.fullScreenContentCallback = FullScreenContentCallback(
+  static Future<void> _showRewardedWhenGpuIdle({
+    Function()? onAdShowed,
+    Function()? onAdDismissed,
+    Function(AdError)? onAdFailed,
+    Function(RewardItem)? onUserEarnedReward,
+  }) async {
+    await waitForRasterIdle(timeout: const Duration(milliseconds: 600));
+    final RewardedAd? ad = _rewardedAd;
+    if (ad == null) {
+      onAdDismissed?.call();
+      return;
+    }
+    _rewardedAd = null;
+
+    ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdShowedFullScreenContent: (RewardedAd ad) {
         debugPrint('Ad onAdShowedFullScreenContent.');
         onAdShowed?.call();
@@ -425,15 +448,13 @@ class AdManager {
       },
     );
 
-    _rewardedAd!.setImmersiveMode(true);
-    _rewardedAd!.show(
+    ad.setImmersiveMode(true);
+    ad.show(
       onUserEarnedReward: (AdWithoutView ad, RewardItem reward) {
         debugPrint('User earned reward: ${reward.amount} ${reward.type}');
         onUserEarnedReward?.call(reward);
       },
     );
-
-    _rewardedAd = null;
   }
 
   /// Loads (if needed) and shows a rewarded ad, then reports what happened.

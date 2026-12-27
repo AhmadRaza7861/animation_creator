@@ -1555,7 +1555,7 @@ class NeonGlowLine extends PresetStroke {
     final double w = paint.strokeWidth;
     final Color base = paint.color;
 
-    // Outer aura
+    // Outer aura (clamped sigma to avoid multi-second Skia software blur on wide strokes)
     canvas.drawPath(
       path,
       Paint()
@@ -1564,7 +1564,10 @@ class NeonGlowLine extends PresetStroke {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 0.8)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (w * 0.8).clamp(0.5, 12.0),
+        )
         ..isAntiAlias = true,
     );
 
@@ -1577,7 +1580,10 @@ class NeonGlowLine extends PresetStroke {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 0.3)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (w * 0.3).clamp(0.5, 6.0),
+        )
         ..isAntiAlias = true,
     );
 
@@ -1943,7 +1949,10 @@ class ElectricArcLine extends PresetStroke {
         ..color = paint.color.withValues(alpha: 0.45)
         ..strokeWidth = w * 1.4
         ..style = PaintingStyle.stroke
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 0.4)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (w * 0.4).clamp(0.5, 8.0),
+        )
         ..isAntiAlias = true,
     );
 
