@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'drawing_controller.dart';
 import '../paint_contents.dart';
+import 'paint_contents/layer_data.dart' show drawContentHonoringAlphaLock;
 
 /// 绘图板组件
 ///
@@ -29,6 +30,8 @@ class Painter extends StatefulWidget {
     this.onionLoop = false,
     this.onionBefore = 1,
     this.onionAfter = 0,
+    this.onionOpacity = 0.4,
+    this.onionSkip = 0,
     this.allControllers,
     this.currentIndex = 0,
   });
@@ -73,6 +76,8 @@ class Painter extends StatefulWidget {
   final bool onionLoop;
   final int onionBefore;
   final int onionAfter;
+  final double onionOpacity;
+  final int onionSkip;
   final List<DrawingController>? allControllers;
   final int currentIndex;
 
@@ -215,6 +220,8 @@ class _PainterState extends State<Painter> {
               onionLoop: widget.onionLoop,
               onionBefore: widget.onionBefore,
               onionAfter: widget.onionAfter,
+              onionOpacity: widget.onionOpacity,
+              onionSkip: widget.onionSkip,
               allControllers: widget.allControllers,
               currentIndex: widget.currentIndex,
             ),
@@ -256,7 +263,9 @@ class _UpPainter extends CustomPainter {
     final bool isBlurActive = activeDrawing is BlurContent;
     final bool isRasterModifierActive = isSmudgeActive || isBlurActive;
     final bool isModifierActive =
-        controller.eraserContent != null || isRasterModifierActive;
+        controller.eraserContent != null ||
+        isRasterModifierActive ||
+        controller.isAlphaLockStrokeActive;
 
     if (isRasterModifierActive) {
       // 涂抹/模糊模式：SmudgeContent / BlurContent 已持有完整的修改后图层像素，直接渲染无需叠加未修改历史
@@ -306,7 +315,7 @@ class _UpPainter extends CustomPainter {
       if (controller.eraserContent != null) {
         controller.eraserContent?.draw(canvas, size, false);
       } else if (activeDrawing != null) {
-        activeDrawing.draw(canvas, size, false);
+        drawContentHonoringAlphaLock(activeDrawing, canvas, size, false);
       }
 
       canvas.restore();
@@ -353,6 +362,8 @@ class _DeepPainter extends CustomPainter {
     this.onionLoop = false,
     this.onionBefore = 1,
     this.onionAfter = 0,
+    this.onionOpacity = 0.4,
+    this.onionSkip = 0,
     this.allControllers,
     required this.currentIndex,
   }) : super(repaint: controller.realPainter);
@@ -363,6 +374,8 @@ class _DeepPainter extends CustomPainter {
   final bool onionLoop;
   final int onionBefore;
   final int onionAfter;
+  final double onionOpacity;
+  final int onionSkip;
   final List<DrawingController>? allControllers;
   final int currentIndex;
 
@@ -370,28 +383,32 @@ class _DeepPainter extends CustomPainter {
     final N = allControllers!.length;
     if (N <= 1) return;
 
+    // Distance between onion frames: 1 = every neighbour, 2 = every 2nd …
+    final int step = onionSkip + 1;
+    final double maxOpacity = onionOpacity;
+
     // Draw previous frames
     for (int k = onionBefore; k >= 1; k--) {
-      int prevIndex = currentIndex - k;
+      int prevIndex = currentIndex - k * step;
       if (onionLoop) {
         prevIndex = (prevIndex + N) % N;
       }
       if (prevIndex >= 0 && prevIndex < N && prevIndex != currentIndex) {
-        double opacity = 0.4 * (1.0 - (k - 1) / onionBefore);
-        opacity = opacity.clamp(0.05, 0.4);
+        double opacity = maxOpacity * (1.0 - (k - 1) / onionBefore);
+        opacity = opacity.clamp(0.05, maxOpacity);
         _drawFrameSkin(canvas, size, prevIndex, opacity, isPrevious: true);
       }
     }
 
     // Draw future frames
     for (int k = onionAfter; k >= 1; k--) {
-      int nextIndex = currentIndex + k;
+      int nextIndex = currentIndex + k * step;
       if (onionLoop) {
         nextIndex = nextIndex % N;
       }
       if (nextIndex >= 0 && nextIndex < N && nextIndex != currentIndex) {
-        double opacity = 0.4 * (1.0 - (k - 1) / onionAfter);
-        opacity = opacity.clamp(0.05, 0.4);
+        double opacity = maxOpacity * (1.0 - (k - 1) / onionAfter);
+        opacity = opacity.clamp(0.05, maxOpacity);
         _drawFrameSkin(canvas, size, nextIndex, opacity, isPrevious: false);
       }
     }
@@ -455,7 +472,8 @@ class _DeepPainter extends CustomPainter {
     final PaintContent? activeDrawing = controller.drawingContent;
     final bool isModifierActive =
         controller.eraserContent != null ||
-        (activeDrawing is BlurContent || activeDrawing is SmudgeContent);
+        (activeDrawing is BlurContent || activeDrawing is SmudgeContent) ||
+        controller.isAlphaLockStrokeActive;
 
     final activeLayer = controller.activeLayer.value;
 

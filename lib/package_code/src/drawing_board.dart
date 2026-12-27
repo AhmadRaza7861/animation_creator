@@ -58,6 +58,8 @@ class DrawingBoard extends StatefulWidget {
     this.onionLoop = false,
     this.onionBefore = 1,
     this.onionAfter = 0,
+    this.onionOpacity = 0.4,
+    this.onionSkip = 0,
     this.allControllers,
     this.currentIndex = 0,
   });
@@ -152,6 +154,8 @@ class DrawingBoard extends StatefulWidget {
   final bool onionLoop;
   final int onionBefore;
   final int onionAfter;
+  final double onionOpacity;
+  final int onionSkip;
   final List<DrawingController>? allControllers;
   final int currentIndex;
 
@@ -600,6 +604,8 @@ class _DrawingBoardState extends State<DrawingBoard> {
         onionLoop: widget.onionLoop,
         onionBefore: widget.onionBefore,
         onionAfter: widget.onionAfter,
+        onionOpacity: widget.onionOpacity,
+        onionSkip: widget.onionSkip,
         allControllers: widget.allControllers,
         currentIndex: widget.currentIndex,
       ),

@@ -624,8 +624,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             for (int i = ctrl.onionBefore; i >= 1; i--) {
               final double dx = -i * 22.0;
               final double dy = -30.0 + (i * 8.0) + (i * i * 0.8);
-              final double opacity = (0.4 * (1.0 - (i - 1) / ctrl.onionBefore))
-                  .clamp(0.05, 0.4);
+              final double opacity =
+                  (ctrl.onionOpacity * (1.0 - (i - 1) / ctrl.onionBefore))
+                      .clamp(0.05, ctrl.onionOpacity);
 
               previewCircles.add(
                 Transform.translate(
@@ -657,8 +658,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             for (int j = ctrl.onionAfter; j >= 1; j--) {
               final double dx = j * 22.0;
               final double dy = -30.0 + (j * 8.0) + (j * j * 0.8);
-              final double opacity = (0.4 * (1.0 - (j - 1) / ctrl.onionAfter))
-                  .clamp(0.05, 0.4);
+              final double opacity =
+                  (ctrl.onionOpacity * (1.0 - (j - 1) / ctrl.onionAfter))
+                      .clamp(0.05, ctrl.onionOpacity);
 
               previewCircles.add(
                 Transform.translate(
@@ -709,7 +711,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               ),
             );
 
-            return Container(
+            return SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -750,9 +752,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                       border: Border.all(color: Colors.grey.shade200),
                     ),
                     child: Center(
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: previewCircles,
+                      // Circles sit on an arc starting at dy=-30; shift the
+                      // whole group so the arc is vertically centred.
+                      child: Transform.translate(
+                        offset: Offset(0, () {
+                          final int n = ctrl.onionBefore > ctrl.onionAfter
+                              ? ctrl.onionBefore
+                              : ctrl.onionAfter;
+                          return 30.0 - (n * 8.0 + n * n * 0.8) / 2;
+                        }()),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: previewCircles,
+                        ),
                       ),
                     ),
                   ),
@@ -884,6 +896,83 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           onChanged: ctrl.isOnionEnabled
                               ? (val) {
                                   ctrl.updateOnion(after: val.round());
+                                }
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              context.tr('opacity'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: ColorConstants.darkText,
+                              ),
+                            ),
+                            Text(
+                              '${(ctrl.onionOpacity * 100).round()}%',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: ColorConstants.accent,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: ctrl.onionOpacity.clamp(0.05, 0.9),
+                          min: 0.05,
+                          max: 0.9,
+                          activeColor: ColorConstants.accent,
+                          onChanged: ctrl.isOnionEnabled
+                              ? (val) {
+                                  ctrl.updateOnion(opacity: val);
+                                }
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              context.tr('onionSkipFrames'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: ColorConstants.darkText,
+                              ),
+                            ),
+                            Text(
+                              '${ctrl.onionSkip}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: ColorConstants.accent,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: ctrl.onionSkip.toDouble(),
+                          min: 0,
+                          max: 3,
+                          divisions: 3,
+                          activeColor: ColorConstants.accent,
+                          onChanged: ctrl.isOnionEnabled
+                              ? (val) {
+                                  ctrl.updateOnion(skip: val.round());
                                 }
                               : null,
                         ),
