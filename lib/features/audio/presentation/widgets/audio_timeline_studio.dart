@@ -15,6 +15,7 @@ import '../screens/audio_library_screen.dart';
 import '../screens/audio_recorder_screen.dart';
 import '../screens/voice_maker_screen.dart';
 import '../../../../core/widgets/safe_thumbnail_widget.dart';
+import '../../../../services/addHelper/raster_idle.dart';
 
 class AudioTimelineStudio extends StatefulWidget {
   final AudioProjectState audioState;
@@ -502,6 +503,7 @@ class _AudioTimelineStudioState extends State<AudioTimelineStudio> {
 
   Future<AudioClip?> _pickAudioFile(int targetTrackIndex) async {
     try {
+      await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
       final result = await FilePickerPlatform.instance.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['mp3', 'wav', 'aac', 'm4a', 'ogg'],

@@ -535,6 +535,28 @@ class DrawingController extends ChangeNotifier {
       <String, _LayerRasterEntry>{};
   int _rasterBakeEpoch = 0;
   Timer? _snapshotDebounceTimer;
+  bool _isLifecyclePaused = false;
+
+  /// Pauses background offscreen GPU bakes and debounced snapshot updates while
+  /// the Android Activity is backgrounding or tearing down its surface, so
+  /// `1.raster` doesn't receive new `toImage` jobs right before
+  /// `Shell::OnPlatformViewDestroyed`.
+  void setLifecyclePaused(bool paused) {
+    if (_isLifecyclePaused == paused) return;
+    _isLifecyclePaused = paused;
+    if (paused) {
+      _snapshotDebounceTimer?.cancel();
+      _snapshotDebounceTimer = null;
+      _hasPendingSnapshotUpdate = false;
+      _pendingAdditionalDraw = null;
+      _rasterBakeEpoch++;
+      _activeBakeEpoch++;
+      _isBakingActive = false;
+      for (final _LayerRasterEntry entry in _layerRasterCache.values) {
+        entry.baking = false;
+      }
+    }
+  }
 
   // Incremental offscreen backing for long continuous active strokes (`_UpPainter`).
   ui.Image? _activeBakedImage;
@@ -611,7 +633,7 @@ class DrawingController extends ChangeNotifier {
     final int frozen = active.committedSampleCount;
     final int nextTarget = (frozen ~/ 48) * 48;
     final int startSample = validBase ? _activeBakedUpToSample : 0;
-    if (nextTarget > startSample && !_isBakingActive) {
+    if (nextTarget > startSample && !_isBakingActive && !_isLifecyclePaused) {
       _scheduleActiveStrokeBake(active, size, startSample, nextTarget);
     }
   }
@@ -622,7 +644,7 @@ class DrawingController extends ChangeNotifier {
     int startSample,
     int targetSample,
   ) {
-    if (!_mounted || size.isEmpty || targetSample <= startSample) return;
+    if (!_mounted || _isLifecyclePaused || size.isEmpty || targetSample <= startSample) return;
     _isBakingActive = true;
 
     final double dpr = ui.PlatformDispatcher.instance.views.isNotEmpty
@@ -958,10 +980,27 @@ class DrawingController extends ChangeNotifier {
     }
   }
 
+  bool _shouldBakeLayer(LayerData layer, int count) {
+    if (count >= 4) return true;
+    for (int i = 0; i < count; i++) {
+      final PaintContent item = layer.history[i];
+      if (item is BlurContent ||
+          item is SmudgeContent ||
+          item is FillContent ||
+          item is ShapeStickerContent ||
+          item is ClippedHistoryContent ||
+          item is GroupContent ||
+          item.supportsActiveRangeBaking) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void _scheduleLayerBake(LayerData layer, Size size) {
-    if (!_mounted || size.isEmpty) return;
+    if (!_mounted || _isLifecyclePaused || size.isEmpty) return;
     final int count = layer.currentIndex.clamp(0, layer.history.length);
-    if (count == 0) return;
+    if (count == 0 || !_shouldBakeLayer(layer, count)) return;
 
     final _LayerRasterEntry entry =
         _layerRasterCache.putIfAbsent(layer.id, _LayerRasterEntry.new);
@@ -2234,14 +2273,28 @@ class DrawingController extends ChangeNotifier {
       canvas.restore();
 
       final ui.Picture picture = recorder.endRecording();
-      final ui.Image snapshotImage = await picture.toImage(width, height);
+      final ui.Image snapshotImage;
+      try {
+        snapshotImage = await picture.toImage(width, height);
+      } finally {
+        try {
+          picture.dispose();
+        } catch (_) {}
+      }
 
-      final FloodFillResult? fillResult = await FloodFill.fillWithResult(
-        image: snapshotImage,
-        startPoint: startPoint,
-        fillColor: drawConfig.value.color,
-        tolerance: fillTolerance,
-      );
+      final FloodFillResult? fillResult;
+      try {
+        fillResult = await FloodFill.fillWithResult(
+          image: snapshotImage,
+          startPoint: startPoint,
+          fillColor: drawConfig.value.color,
+          tolerance: fillTolerance,
+        );
+      } finally {
+        try {
+          snapshotImage.dispose();
+        } catch (_) {}
+      }
 
       if (fillResult != null) {
         // Underneath fills cover transparent pixels only; under alpha lock
@@ -2441,19 +2494,26 @@ class DrawingController extends ChangeNotifier {
       final ui.Image image = await renderObject.toImage(pixelRatio: 1.0);
 
       if (forEyedropper) {
-        final ByteData? data = await image.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        if (data == null) return;
-
-        // 验证当前工具仍然是吸管
-        if (drawingContent is Eyedropper) {
-          (drawingContent as Eyedropper).setImageData(
-            data.buffer.asUint8List(),
-            image.width,
-            image.height,
+        final ByteData? data;
+        try {
+          data = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
           );
-          _refresh(); // 刷新绘制，展示预览
+          if (data == null) return;
+
+          // 验证当前工具仍然是吸管
+          if (drawingContent is Eyedropper) {
+            (drawingContent as Eyedropper).setImageData(
+              data.buffer.asUint8List(),
+              image.width,
+              image.height,
+            );
+            _refresh(); // 刷新绘制，展示预览
+          }
+        } finally {
+          try {
+            image.dispose();
+          } catch (_) {}
         }
       } else {
         // Blur and Smudge use the whole snapshot image
@@ -2567,10 +2627,16 @@ class DrawingController extends ChangeNotifier {
     }
 
     final ui.Picture picture = recorder.endRecording();
-    return await picture.toImage(
-      renderSize.width.toInt(),
-      renderSize.height.toInt(),
-    );
+    try {
+      return await picture.toImage(
+        renderSize.width.toInt(),
+        renderSize.height.toInt(),
+      );
+    } finally {
+      try {
+        picture.dispose();
+      } catch (_) {}
+    }
   }
 
   /// 更新实时快照
@@ -2584,11 +2650,11 @@ class DrawingController extends ChangeNotifier {
   bool _pendingIncludeBackground = false;
 
   void _scheduleSnapshotUpdate() {
-    if (!_mounted) return;
+    if (!_mounted || _isLifecyclePaused) return;
     _snapshotDebounceTimer?.cancel();
     _snapshotDebounceTimer = Timer(const Duration(milliseconds: 90), () {
       _snapshotDebounceTimer = null;
-      if (_mounted) {
+      if (_mounted && !_isLifecyclePaused) {
         updateSnapshot();
       }
     });
@@ -2600,6 +2666,7 @@ class DrawingController extends ChangeNotifier {
   }) {
     _snapshotDebounceTimer?.cancel();
     _snapshotDebounceTimer = null;
+    if (!_mounted || _isLifecyclePaused) return;
     final drawOverlay = additionalDraw ?? activeOverlayPainter;
 
     if (_isUpdatingSnapshot) {
@@ -3175,8 +3242,13 @@ class DrawingController extends ChangeNotifier {
 
       final double ratio = pixelRatio ?? View.of(context).devicePixelRatio;
       final ui.Image image = await renderObject.toImage(pixelRatio: ratio);
-
-      return await image.toByteData(format: format);
+      try {
+        return await image.toByteData(format: format);
+      } finally {
+        try {
+          image.dispose();
+        } catch (_) {}
+      }
     } catch (e, stack) {
       debugPrint('获取图片数据失败: $e\n$stack');
       return null;

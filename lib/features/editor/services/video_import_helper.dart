@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../core/widgets/app_dialogs.dart';
+import '../../../services/addHelper/raster_idle.dart';
 import '../presentation/controllers/editor_controller.dart';
 import '../presentation/screens/video_trimming_screen.dart';
 
@@ -24,8 +25,9 @@ class VideoImportHelper {
         icon: Icons.video_collection_rounded,
       );
 
-      // Allow Flutter engine to composite and paint dialog frame before Android opens gallery
+      // Allow Flutter engine and GPU to flush dialog frame before Android opens gallery
       await Future<void>.delayed(const Duration(milliseconds: 140));
+      await waitForRasterIdle(timeout: const Duration(milliseconds: 500));
       if (!context.mounted) {
         dismissSelectLoader();
         return;

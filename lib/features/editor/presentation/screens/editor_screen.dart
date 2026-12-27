@@ -84,16 +84,30 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     if (state != AppLifecycleState.resumed) {
       FrameAudioScrubber.instance.stopNow();
     }
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      try {
-        ref
-            .read(editorControllerProvider(widget.projectId))
-            .saveProject(immediate: true, stampStickers: true);
-      } catch (_) {}
-    }
+    try {
+      final controller = ref.read(editorControllerProvider(widget.projectId));
+      if (state == AppLifecycleState.resumed) {
+        controller.setLifecyclePaused(false);
+        return;
+      }
+      if (state == AppLifecycleState.inactive ||
+          state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden ||
+          state == AppLifecycleState.detached) {
+        controller.setLifecyclePaused(true);
+        // Save drawing state without rendering a fresh GPU thumbnail here so we
+        // don't queue `picture.toImage` + `glReadPixels` while Android tears
+        // down the surface (`Shell::OnPlatformViewDestroyed`). Only stamp
+        // stickers when truly backgrounding/detaching (`paused`/`hidden`/`detached`).
+        if (state != AppLifecycleState.inactive) {
+          controller.saveProject(
+            immediate: true,
+            stampStickers: true,
+            allowThumbnail: false,
+          );
+        }
+      }
+    } catch (_) {}
   }
 
   void _resetBoard() {

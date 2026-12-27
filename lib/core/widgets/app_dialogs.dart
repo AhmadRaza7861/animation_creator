@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../localization/app_localizations.dart';
 
@@ -29,14 +28,11 @@ class AppDialogs {
       pageBuilder: (context, anim1, anim2) => child,
       transitionBuilder: (context, anim1, anim2, child) {
         final curved = CurvedAnimation(parent: anim1, curve: Curves.easeOutBack);
-        return BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 4 * anim1.value, sigmaY: 4 * anim1.value),
-          child: FadeTransition(
-            opacity: anim1,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.85, end: 1.0).animate(curved),
-              child: child,
-            ),
+        return FadeTransition(
+          opacity: anim1,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.88, end: 1.0).animate(curved),
+            child: child,
           ),
         );
       },
