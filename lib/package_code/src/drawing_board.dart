@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'helper/board_view_math.dart';
 import 'drawing_controller.dart';
 
 import '../paint_contents.dart';
@@ -228,8 +230,20 @@ class DrawingBoard extends StatefulWidget {
   }
 }
 
-class _DrawingBoardState extends State<DrawingBoard> {
+class _DrawingBoardState extends State<DrawingBoard>
+    with SingleTickerProviderStateMixin {
   late TransformationController _internalTransformController;
+
+  // Canvas rotation: a dead zone keeps pinch-zoom from tilting the canvas,
+  // and on release a near-right angle snaps exactly onto it.
+  double _gestureRotation = 0.0;
+  bool _rotationUnlocked = false;
+  late final AnimationController _snapAnim;
+  Matrix4? _snapFrom;
+  double _snapDelta = 0.0;
+  Offset _snapPivot = Offset.zero;
+  // Angle readout shown while the canvas is being rotated.
+  final ValueNotifier<bool> _showAngle = ValueNotifier<bool>(false);
   final Map<int, Offset> _activePointers = <int, Offset>{};
   Map<int, Offset> _lastPointers = <int, Offset>{};
   bool _isNavigating = false;
@@ -281,10 +295,16 @@ class _DrawingBoardState extends State<DrawingBoard> {
   void initState() {
     super.initState();
     _internalTransformController = TransformationController();
+    _snapAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+    )..addListener(_onSnapTick);
   }
 
   @override
   void dispose() {
+    _snapAnim.dispose();
+    _showAngle.dispose();
     _internalTransformController.dispose();
     super.dispose();
   }
@@ -298,6 +318,12 @@ class _DrawingBoardState extends State<DrawingBoard> {
         widget.boardPanEnabled || widget.boardScaleEnabled || widget.boardRotateEnabled;
 
     if (count >= 2 && canNavigateBoard) {
+      if (!_isNavigating) {
+        // New two-finger gesture: rotation starts locked again.
+        _gestureRotation = 0.0;
+        _rotationUnlocked = false;
+        if (_snapAnim.isAnimating) _snapAnim.stop();
+      }
       _isNavigating = true;
       widget.controller.setNavigationState(
         isNavigating: true,
@@ -339,6 +365,7 @@ class _DrawingBoardState extends State<DrawingBoard> {
     }
 
     if (count == 0) {
+      if (_isNavigating) _onNavigationEnded();
       _isNavigating = false;
       widget.controller.setNavigationState(
         isNavigating: false,
@@ -349,6 +376,7 @@ class _DrawingBoardState extends State<DrawingBoard> {
       _lastPointers.clear();
       widget.onInteractionEnd?.call(ScaleEndDetails(pointerCount: 0));
     } else if (count == 1) {
+      if (_isNavigating) _onNavigationEnded();
       _isNavigating = false;
       widget.controller.setNavigationState(
         isNavigating: false,
@@ -373,6 +401,7 @@ class _DrawingBoardState extends State<DrawingBoard> {
     final int count = _activePointers.length;
 
     if (count == 0) {
+      if (_isNavigating) _onNavigationEnded();
       _isNavigating = false;
       widget.controller.setNavigationState(
         isNavigating: false,
@@ -383,6 +412,7 @@ class _DrawingBoardState extends State<DrawingBoard> {
       _lastPointers.clear();
       widget.onInteractionEnd?.call(ScaleEndDetails(pointerCount: 0));
     } else if (count == 1) {
+      if (_isNavigating) _onNavigationEnded();
       _isNavigating = false;
       widget.controller.setNavigationState(
         isNavigating: false,
@@ -437,6 +467,18 @@ class _DrawingBoardState extends State<DrawingBoard> {
       rotDelta = angleCurr - anglePrev;
       while (rotDelta > math.pi) rotDelta -= 2 * math.pi;
       while (rotDelta < -math.pi) rotDelta += 2 * math.pi;
+      if (!_rotationUnlocked) {
+        _gestureRotation += rotDelta;
+        if (_gestureRotation.abs() >= BoardViewMath.rotationDeadZone) {
+          _rotationUnlocked = true;
+          _showAngle.value = true;
+          // Keep only the part past the dead zone (no jump, nothing lost).
+          rotDelta = _gestureRotation -
+              _gestureRotation.sign * BoardViewMath.rotationDeadZone;
+        } else {
+          rotDelta = 0.0;
+        }
+      }
     }
 
     final double scaleDiff = (scaleDelta - 1.0).abs();
@@ -476,6 +518,100 @@ class _DrawingBoardState extends State<DrawingBoard> {
     _lastPointers = Map<int, Offset>.from(_activePointers);
   }
 
+  /// Two-finger navigation finished: snap a near-right angle exactly onto it.
+  void _onNavigationEnded() {
+    final bool rotated = _rotationUnlocked;
+    _rotationUnlocked = false;
+    _gestureRotation = 0.0;
+    if (!rotated) return;
+    final Matrix4 m = _effectiveTransformController.value;
+    final double delta = BoardViewMath.snapDelta(BoardViewMath.angleOf(m));
+    final Size? size = context.size;
+    if (delta.abs() > 1e-6 && size != null) {
+      _snapFrom = m.clone();
+      _snapDelta = delta;
+      _snapPivot = size.center(Offset.zero);
+      HapticFeedback.selectionClick();
+      _snapAnim.forward(from: 0.0).whenCompleteOrCancel(_hideAngleSoon);
+    } else {
+      _hideAngleSoon();
+    }
+  }
+
+  void _onSnapTick() {
+    final Matrix4? from = _snapFrom;
+    if (from == null) return;
+    final double t = Curves.easeOut.transform(_snapAnim.value);
+    Matrix4 m = BoardViewMath.rotateAround(from, _snapDelta * t, _snapPivot);
+    if (_snapAnim.isCompleted) {
+      // Remove float drift so a straight canvas is exactly straight.
+      final double a = BoardViewMath.angleOf(m);
+      double s = BoardViewMath.scaleOf(m);
+      if ((s - 1.0).abs() < 1e-6) s = 1.0;
+      final double c = math.cos(a).roundToDouble() * s;
+      final double sn = math.sin(a).roundToDouble() * s;
+      m = m.clone()
+        ..storage[0] = c
+        ..storage[1] = sn
+        ..storage[4] = -sn
+        ..storage[5] = c;
+      if ((s - 1.0).abs() < 1e-9 &&
+          sn == 0 &&
+          c > 0 &&
+          m.storage[12].abs() < 1e-6 &&
+          m.storage[13].abs() < 1e-6) {
+        m = Matrix4.identity();
+      }
+      _snapFrom = null;
+    }
+    _effectiveTransformController.value = m;
+  }
+
+  void _hideAngleSoon() {
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      if (mounted && !_rotationUnlocked) _showAngle.value = false;
+    });
+  }
+
+  Widget _buildAngleIndicator() {
+    return Positioned(
+      top: 12,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        child: Center(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _showAngle,
+            builder: (context, show, _) => AnimatedOpacity(
+              opacity: show ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 180),
+              child: AnimatedBuilder(
+                animation: _effectiveTransformController,
+                builder: (context, _) => Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC181724),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    '${BoardViewMath.displayDegrees(_effectiveTransformController.value)}°',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Listener(
@@ -486,18 +622,24 @@ class _DrawingBoardState extends State<DrawingBoard> {
       onPointerCancel: _onPointerCancel,
       child: ClipRect(
         clipBehavior: widget.boardClipBehavior,
-        child: AnimatedBuilder(
-          animation: _effectiveTransformController,
-          builder: (BuildContext context, Widget? child) {
-            return Transform(
-              transform: _effectiveTransformController.value,
-              child: child,
-            );
-          },
-          child: Align(
-            alignment: widget.alignment,
-            child: _buildBoard,
-          ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            AnimatedBuilder(
+              animation: _effectiveTransformController,
+              builder: (BuildContext context, Widget? child) {
+                return Transform(
+                  transform: _effectiveTransformController.value,
+                  child: child,
+                );
+              },
+              child: Align(
+                alignment: widget.alignment,
+                child: _buildBoard,
+              ),
+            ),
+            if (widget.boardRotateEnabled) _buildAngleIndicator(),
+          ],
         ),
       ),
     );
