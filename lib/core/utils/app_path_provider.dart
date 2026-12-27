@@ -175,6 +175,7 @@ class AppPathProvider {
     'export_frames_',
     'video_frames_',
     'clipax_share_',
+    'clipax_incoming_',
   ];
 
   /// Deletes leftover export/import work folders older than [olderThan].
