@@ -585,8 +585,9 @@ class BlurContent extends PaintContent {
 
   /// Canvas resize: the stroke moves by [delta] and [shifted] is the
   /// committed snapshot already redrawn onto the [newSize] canvas.
-  void adoptCanvasShift(ui.Image? shifted, Offset delta, Size newSize) {
-    points = <BlurPoint>[for (final BlurPoint p in points) BlurPoint(p.point + delta, p.pressure)];
+  void adoptCanvasShift(ui.Image? shifted, Offset delta, Size newSize,
+      [double scale = 1.0]) {
+    points = <BlurPoint>[for (final BlurPoint p in points) BlurPoint(p.point * scale + delta, p.pressure)];
     if (shifted != null) {
       image = shifted;
       liveImage = null;
