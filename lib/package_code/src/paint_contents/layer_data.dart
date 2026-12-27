@@ -10,6 +10,41 @@ import 'shape_fill.dart';
 import 'smudge.dart';
 import 'stroke_recolor.dart';
 import 'delete_content.dart';
+import '../paint_extension/ex_paint.dart';
+
+/// Alpha lock ("preserve transparency").
+///
+/// A stroke drawn while its layer has alpha lock on keeps
+/// [BlendMode.srcATop] on its paint (no other tool uses that mode). It is
+/// drawn normally into an offscreen layer which is then composited with
+/// srcATop, so it only shows where the layer already has pixels and never
+/// changes the layer's transparency. Tip/stamp brushes build their own
+/// paints, so the paint is swapped to srcOver while drawing.
+bool isAlphaLockedContent(PaintContent content) =>
+    content.paint.blendMode == BlendMode.srcATop;
+
+/// Draws [item], honouring alpha lock. Must be called inside the layer's
+/// own isolated buffer (saveLayer or offscreen canvas).
+void drawContentHonoringAlphaLock(
+  PaintContent item,
+  Canvas canvas,
+  Size size,
+  bool deeper,
+) {
+  if (!isAlphaLockedContent(item)) {
+    item.draw(canvas, size, deeper);
+    return;
+  }
+  final Paint lockedPaint = item.paint;
+  item.paint = lockedPaint.copyWith(blendMode: BlendMode.srcOver);
+  try {
+    canvas.saveLayer(null, Paint()..blendMode = BlendMode.srcATop);
+    item.draw(canvas, size, deeper);
+    canvas.restore();
+  } finally {
+    item.paint = lockedPaint;
+  }
+}
 
 /// Represents a single drawing layer.
 class LayerData {
@@ -19,6 +54,7 @@ class LayerData {
     this.isVisible = true,
     this.isLocked = false,
     this.isGuide = false,
+    this.alphaLock = false,
     this.opacity = 1.0,
     this.blendMode = BlendMode.srcOver,
     List<PaintContent>? history,
@@ -37,6 +73,9 @@ class LayerData {
   bool isVisible;
   bool isLocked;
   bool isGuide;
+
+  /// New strokes only paint over existing pixels (see [isAlphaLockedContent]).
+  bool alphaLock;
   double opacity;
   BlendMode blendMode;
   
@@ -141,7 +180,7 @@ class LayerData {
     final int safeEnd = endIndex.clamp(safeStart, history.length);
     if (safeStart >= safeEnd) return;
     for (int j = safeStart; j < safeEnd; j++) {
-      history[j].draw(canvas, size, deeper);
+      drawContentHonoringAlphaLock(history[j], canvas, size, deeper);
     }
   }
 
@@ -194,9 +233,9 @@ class LayerData {
         final item = history[j];
         if (deletedIds.contains(item.id) || item is DeleteContent) continue;
         if (item is FillContent && item.isUnderneath) {
-          item.draw(canvas, size, deeper);
+          drawContentHonoringAlphaLock(item, canvas, size, deeper);
           if (tempCanvas != null) {
-            item.draw(tempCanvas, size, deeper);
+            drawContentHonoringAlphaLock(item, tempCanvas, size, deeper);
           }
         }
       }
@@ -206,9 +245,9 @@ class LayerData {
         final item = history[j];
         if (deletedIds.contains(item.id) || item is DeleteContent) continue;
         if (item is! FillContent && item is! StrokeRecolorContent && item is! ShapeFillContent) {
-          item.draw(canvas, size, deeper);
+          drawContentHonoringAlphaLock(item, canvas, size, deeper);
           if (tempCanvas != null) {
-            item.draw(tempCanvas, size, deeper);
+            drawContentHonoringAlphaLock(item, tempCanvas, size, deeper);
           }
         }
       }
@@ -218,9 +257,9 @@ class LayerData {
         final item = history[j];
         if (deletedIds.contains(item.id) || item is DeleteContent) continue;
         if (item is FillContent && !item.isUnderneath) {
-          item.draw(canvas, size, deeper);
+          drawContentHonoringAlphaLock(item, canvas, size, deeper);
           if (tempCanvas != null) {
-            item.draw(tempCanvas, size, deeper);
+            drawContentHonoringAlphaLock(item, tempCanvas, size, deeper);
           }
         }
       }
@@ -246,6 +285,7 @@ class LayerData {
     bool? isVisible,
     bool? isLocked,
     bool? isGuide,
+    bool? alphaLock,
     double? opacity,
     BlendMode? blendMode,
     List<PaintContent>? history,
@@ -261,6 +301,7 @@ class LayerData {
       isVisible: isVisible ?? this.isVisible,
       isLocked: isLocked ?? this.isLocked,
       isGuide: isGuide ?? this.isGuide,
+      alphaLock: alphaLock ?? this.alphaLock,
       opacity: opacity ?? this.opacity,
       blendMode: blendMode ?? this.blendMode,
       history: newHistory,

@@ -157,6 +157,11 @@ class EditorController extends ChangeNotifier {
   bool _onionLoop = false;
   int _onionBefore = 1;
   int _onionAfter = 0;
+  // Opacity of the nearest onion frame (farther frames fade from this).
+  // 0.4 matches the original fixed value.
+  double _onionOpacity = 0.4;
+  // Frames skipped between onion skins (0 = every neighbouring frame).
+  int _onionSkip = 0;
 
   // Grid settings
   bool _isGridEnabled = false;
@@ -485,6 +490,8 @@ class EditorController extends ChangeNotifier {
   static bool _lastGlobalOnionLoop = false;
   static int _lastGlobalOnionBefore = 1;
   static int _lastGlobalOnionAfter = 0;
+  static double _lastGlobalOnionOpacity = 0.4;
+  static int _lastGlobalOnionSkip = 0;
   static double _lastGlobalGridOpacity = 0.25;
   static double _lastGlobalGridVerticalSpacing = 80.0;
   static double _lastGlobalGridHorizontalSpacing = 80.0;
@@ -514,6 +521,12 @@ class EditorController extends ChangeNotifier {
         if (data.containsKey('onionAfter')) {
           _lastGlobalOnionAfter = data['onionAfter'] as int;
         }
+        if (data.containsKey('onionOpacity')) {
+          _lastGlobalOnionOpacity = (data['onionOpacity'] as num).toDouble();
+        }
+        if (data.containsKey('onionSkip')) {
+          _lastGlobalOnionSkip = (data['onionSkip'] as num).toInt();
+        }
         if (data.containsKey('gridOpacity')) {
           _lastGlobalGridOpacity = (data['gridOpacity'] as num).toDouble();
         }
@@ -536,6 +549,8 @@ class EditorController extends ChangeNotifier {
         _onionLoop = _lastGlobalOnionLoop;
         _onionBefore = _lastGlobalOnionBefore;
         _onionAfter = _lastGlobalOnionAfter;
+        _onionOpacity = _lastGlobalOnionOpacity;
+        _onionSkip = _lastGlobalOnionSkip;
         _gridOpacity = _lastGlobalGridOpacity;
         _gridVerticalSpacing = _lastGlobalGridVerticalSpacing;
         _gridHorizontalSpacing = _lastGlobalGridHorizontalSpacing;
@@ -552,6 +567,8 @@ class EditorController extends ChangeNotifier {
       _lastGlobalOnionLoop = _onionLoop;
       _lastGlobalOnionBefore = _onionBefore;
       _lastGlobalOnionAfter = _onionAfter;
+      _lastGlobalOnionOpacity = _onionOpacity;
+      _lastGlobalOnionSkip = _onionSkip;
       _lastGlobalGridOpacity = _gridOpacity;
       _lastGlobalGridVerticalSpacing = _gridVerticalSpacing;
       _lastGlobalGridHorizontalSpacing = _gridHorizontalSpacing;
@@ -565,6 +582,8 @@ class EditorController extends ChangeNotifier {
         'onionLoop': _onionLoop,
         'onionBefore': _onionBefore,
         'onionAfter': _onionAfter,
+        'onionOpacity': _onionOpacity,
+        'onionSkip': _onionSkip,
         'gridOpacity': _gridOpacity,
         'gridVerticalSpacing': _gridVerticalSpacing,
         'gridHorizontalSpacing': _gridHorizontalSpacing,
@@ -590,6 +609,8 @@ class EditorController extends ChangeNotifier {
   bool get onionLoop => _onionLoop;
   int get onionBefore => _onionBefore;
   int get onionAfter => _onionAfter;
+  double get onionOpacity => _onionOpacity;
+  int get onionSkip => _onionSkip;
 
   bool get isGridEnabled => _isGridEnabled;
   double get gridOpacity => _gridOpacity;
@@ -817,8 +838,12 @@ class EditorController extends ChangeNotifier {
     bool? loop,
     int? before,
     int? after,
+    double? opacity,
+    int? skip,
   }) {
     if (enabled != null) _isOnionEnabled = enabled;
+    if (opacity != null) _onionOpacity = opacity.clamp(0.05, 0.9);
+    if (skip != null) _onionSkip = skip.clamp(0, 3);
     if (colorMode != null) _onionColorMode = colorMode;
     if (loop != null) _onionLoop = loop;
     if (before != null) _onionBefore = before;
@@ -1053,6 +1078,12 @@ class EditorController extends ChangeNotifier {
       }
       if (data.state.containsKey('onionAfter')) {
         _onionAfter = data.state['onionAfter'] as int;
+      }
+      if (data.state.containsKey('onionOpacity')) {
+        _onionOpacity = (data.state['onionOpacity'] as num).toDouble();
+      }
+      if (data.state.containsKey('onionSkip')) {
+        _onionSkip = (data.state['onionSkip'] as num).toInt();
       }
       if (data.state.containsKey('isGridEnabled')) {
         _isGridEnabled = data.state['isGridEnabled'] as bool;
@@ -1456,6 +1487,8 @@ class EditorController extends ChangeNotifier {
       'onionLoop': _onionLoop,
       'onionBefore': _onionBefore,
       'onionAfter': _onionAfter,
+      'onionOpacity': _onionOpacity,
+      'onionSkip': _onionSkip,
       'isGridEnabled': _isGridEnabled,
       'gridOpacity': _gridOpacity,
       'gridVerticalSpacing': _gridVerticalSpacing,
@@ -1706,6 +1739,7 @@ class EditorController extends ChangeNotifier {
               (lMap['isGuide'] as bool?) ??
               (lMap['name'] == 'Stencil Guide' ||
                   (lMap['name'] as String? ?? '').contains('Guide')),
+          alphaLock: (lMap['alphaLock'] as bool?) ?? false,
           opacity: (lMap['opacity'] as num).toDouble(),
           blendMode: BlendMode.values[lMap['blendMode'] as int],
           history: history,
@@ -2760,6 +2794,7 @@ class EditorController extends ChangeNotifier {
           isVisible: lMap['isVisible'] as bool,
           isLocked: lMap['isLocked'] as bool,
           isGuide: (lMap['isGuide'] as bool?) ?? false,
+          alphaLock: (lMap['alphaLock'] as bool?) ?? false,
           opacity: (lMap['opacity'] as num).toDouble(),
           blendMode: BlendMode.values[lMap['blendMode'] as int],
           history: history,

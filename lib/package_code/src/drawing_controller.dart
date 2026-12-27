@@ -732,9 +732,25 @@ class DrawingController extends ChangeNotifier {
       if (item is Eraser || item is EraserHole) {
         return false;
       }
+      // srcATop needs the layer isolated from the layers below it.
+      if (isAlphaLockedContent(item)) {
+        return false;
+      }
     }
     return true;
   }
+
+  /// True while a stroke is being drawn on an alpha-locked layer. Like the
+  /// eraser, it must be composited onto the active layer live, so the
+  /// painters render the active layer together with the stroke.
+  bool get isAlphaLockStrokeActive {
+    final PaintContent? active = drawingContent;
+    return active != null && isAlphaLockedContent(active);
+  }
+
+  /// Called when a fill tap is ignored because the active layer's alpha lock
+  /// forbids adding pixels there, so the UI can explain why nothing happened.
+  VoidCallback? onAlphaLockFillBlocked;
 
   static final Paint _cachedLayerImagePaint = Paint()
     ..isAntiAlias = true
@@ -2030,8 +2046,20 @@ class DrawingController extends ChangeNotifier {
     } else {
       newContent = _paintContent.copy();
       newContent.paint = drawConfig.value.paint;
+      if (activeLayer.value!.alphaLock && newContent is! Lasso) {
+        // Marks the stroke as alpha-locked (see isAlphaLockedContent).
+        newContent.paint = newContent.paint.copyWith(
+          blendMode: BlendMode.srcATop,
+        );
+      }
       newContent.startDraw(startPoint);
       drawingContent = newContent;
+      if (isAlphaLockedContent(newContent)) {
+        // Like the eraser: the deep painter must drop the active layer so
+        // the surface painter can composite it with the live stroke.
+        _refresh();
+        _refreshDeep();
+      }
     }
 
     if (stabilizerStrength > 0.0 && isStabilizableContent(newContent)) {
@@ -2087,6 +2115,10 @@ class DrawingController extends ChangeNotifier {
         return;
       }
 
+      // Alpha lock: a fill may only recolour pixels the active layer already
+      // has, never add new ones.
+      final bool alphaLocked = activeLayer.value?.alphaLock ?? false;
+
       // 1. Priority 1: Check if user tapped inside any closed shape on the active layer
       if (activeLayer.value != null &&
           activeLayer.value!.isVisible &&
@@ -2100,6 +2132,13 @@ class DrawingController extends ChangeNotifier {
               (hitShape is ShapeStickerContent
                   ? hitShape.child.fillColor
                   : null);
+
+          // An unfilled shape interior is transparent: filling it would add
+          // pixels, which alpha lock forbids. Recolouring a filled one is fine.
+          if (alphaLocked && oldColor == null) {
+            onAlphaLockFillBlocked?.call();
+            return;
+          }
 
           hitShape.fillColor = newColor;
           if (hitShape is ShapeStickerContent) {
@@ -2179,6 +2218,13 @@ class DrawingController extends ChangeNotifier {
       );
 
       if (fillResult != null) {
+        // Underneath fills cover transparent pixels only; under alpha lock
+        // they would be invisible, so skip them (no empty undo step).
+        if (alphaLocked && fillResult.isUnderneath) {
+          onAlphaLockFillBlocked?.call();
+          return;
+        }
+
         if (!fillResult.isUnderneath) {
           // This is a stroke re-color operation (e.g. open stroke tapped). If it's a vector stroke on the active layer,
           // re-color the vector stroke directly so vector undo/redo and clean rendering are preserved.
@@ -2210,7 +2256,11 @@ class DrawingController extends ChangeNotifier {
 
         final FillContent content = FillContent.data(
           image: fillResult.image,
-          paint: drawConfig.value.paint.copyWith(),
+          // The flood region comes from all layers composited; the srcATop
+          // marker clips the recolour to this layer's own pixels.
+          paint: alphaLocked
+              ? drawConfig.value.paint.copyWith(blendMode: BlendMode.srcATop)
+              : drawConfig.value.paint.copyWith(),
           isUnderneath: fillResult.isUnderneath,
         );
         addContent(content);
@@ -2477,11 +2527,18 @@ class DrawingController extends ChangeNotifier {
         eraserContent?.draw(canvas, size, false);
       }
 
+      // Alpha-locked strokes must composite inside their own layer.
+      if (layer == activeLayer.value && isAlphaLockStrokeActive) {
+        drawContentHonoringAlphaLock(drawingContent!, canvas, size, false);
+      }
+
       canvas.restore();
     }
 
     // Active drawing (non-eraser)
-    if (drawingContent != null && eraserContent == null) {
+    if (drawingContent != null &&
+        eraserContent == null &&
+        !isAlphaLockStrokeActive) {
       drawingContent?.draw(canvas, size, false);
     }
 
@@ -2576,7 +2633,7 @@ class DrawingController extends ChangeNotifier {
       // If this is the active layer, apply any active drawing or eraser
       if (layer == activeLayer) {
         if (drawingContent != null) {
-          drawingContent?.draw(canvas, size, false);
+          drawContentHonoringAlphaLock(drawingContent!, canvas, size, false);
         }
         if (eraserContent != null) {
           eraserContent?.draw(canvas, size, false);
@@ -3198,6 +3255,8 @@ class DrawingController extends ChangeNotifier {
         'isVisible': layer.isVisible,
         'isLocked': layer.isLocked,
         'isGuide': layer.isGuide,
+        // Only written when on, so existing projects serialise unchanged.
+        if (layer.alphaLock) 'alphaLock': true,
         'opacity': layer.opacity,
         'blendMode': layer.blendMode.index,
         'currentIndex': activeHistory.length,
