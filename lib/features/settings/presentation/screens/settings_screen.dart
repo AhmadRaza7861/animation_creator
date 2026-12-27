@@ -9,6 +9,7 @@ import '../../../../core/localization/app_language.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/localization/locale_provider.dart';
 import '../../../../core/widgets/app_back_button.dart';
+import '../../../../core/services/stylus_prefs.dart';
 import '../dialogs/rate_us_dialog.dart';
 import '../dialogs/contact_us_dialog.dart';
 import '../../../premium/domain/premium_state.dart';
@@ -125,6 +126,42 @@ class SettingsScreen extends ConsumerWidget {
                     MaterialPageRoute(builder: (context) => const LanguageScreen()),
                   );
                 },
+              ),
+            ]),
+            const SizedBox(height: 24),
+
+            // Section: Stylus
+            _buildSectionHeader(context.tr('stylusSection')),
+            const SizedBox(height: 10),
+            _buildCardGroup([
+              _buildSwitchTile(
+                key: const ValueKey('stylus_only_switch'),
+                icon: Icons.draw_rounded,
+                iconColor: const Color(0xFFFF9318),
+                title: context.tr('stylusOnlyTitle'),
+                subtitle: context.tr('stylusOnlySubtitle'),
+                notifier: StylusPrefs.stylusOnly,
+                onChanged: (v) => StylusPrefs.set(stylusOnly: v),
+              ),
+              _buildDivider(),
+              _buildSwitchTile(
+                key: const ValueKey('palm_rejection_switch'),
+                icon: Icons.back_hand_outlined,
+                iconColor: const Color(0xFF14B8A6),
+                title: context.tr('palmRejectionTitle'),
+                subtitle: context.tr('palmRejectionSubtitle'),
+                notifier: StylusPrefs.palmRejection,
+                onChanged: (v) => StylusPrefs.set(palmRejection: v),
+              ),
+              _buildDivider(),
+              _buildSwitchTile(
+                key: const ValueKey('stylus_eraser_switch'),
+                icon: Icons.auto_fix_normal_rounded,
+                iconColor: const Color(0xFFEF4444),
+                title: context.tr('stylusEraserTitle'),
+                subtitle: context.tr('stylusEraserSubtitle'),
+                notifier: StylusPrefs.stylusEraser,
+                onChanged: (v) => StylusPrefs.set(stylusEraser: v),
               ),
             ]),
             const SizedBox(height: 24),
@@ -330,6 +367,67 @@ class SettingsScreen extends ConsumerWidget {
       indent: 58,
       endIndent: 16,
       color: Colors.grey.shade100,
+    );
+  }
+
+  Widget _buildSwitchTile({
+    Key? key,
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required ValueNotifier<bool> notifier,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: notifier,
+      builder: (context, value, _) => InkWell(
+        onTap: () => onChanged(!value),
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: iconColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: iconColor, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: ColorConstants.darkText,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(fontSize: 12, color: ColorConstants.mediumText),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Switch(
+                key: key,
+                value: value,
+                activeColor: ColorConstants.primary,
+                onChanged: onChanged,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

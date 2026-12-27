@@ -2005,6 +2005,26 @@ class DrawingController extends ChangeNotifier {
     );
   }
 
+  /// Tool used for the stroke being started instead of the selected one
+  /// (stylus eraser end / side button). Only read inside [startDraw].
+  PaintContent? _strokeToolOverride;
+
+  /// Starts one stroke with [tool] without changing the selected tool, so
+  /// the toolbar, ruler and next strokes are untouched.
+  void startDrawWithTool(
+    PaintContent tool,
+    Offset startPointRaw, [
+    double? pressure,
+    Duration? timeStamp,
+  ]) {
+    _strokeToolOverride = tool;
+    try {
+      startDraw(startPointRaw, pressure, timeStamp);
+    } finally {
+      _strokeToolOverride = null;
+    }
+  }
+
   /// 开始绘制
   ///
   /// Start drawing
@@ -2014,13 +2034,14 @@ class DrawingController extends ChangeNotifier {
     Duration? timeStamp,
   ]) {
     _resetStabilizer();
+    final PaintContent tool = _strokeToolOverride ?? _paintContent;
     if (activeLayer.value == null ||
         !activeLayer.value!.isVisible ||
         activeLayer.value!.isLocked) {
       return;
     }
 
-    if (activeLayer.value!.currentIndex == 0 && _paintContent is Eraser) {
+    if (activeLayer.value!.currentIndex == 0 && tool is Eraser) {
       return;
     }
 
@@ -2035,8 +2056,8 @@ class DrawingController extends ChangeNotifier {
 
     PaintContent? newContent;
 
-    if (_paintContent is Eraser) {
-      newContent = _paintContent.copy();
+    if (tool is Eraser) {
+      newContent = tool.copy();
       newContent.paint = drawConfig.value.paint.copyWith();
       newContent.startDraw(startPoint);
       eraserContent = newContent;
@@ -2046,14 +2067,14 @@ class DrawingController extends ChangeNotifier {
       cachedImage = null;
       _refresh();
       _refreshDeep();
-    } else if (_paintContent is Eyedropper) {
-      newContent = _paintContent.copy();
+    } else if (tool is Eyedropper) {
+      newContent = tool.copy();
       newContent.paint = drawConfig.value.paint;
       newContent.startDraw(startPoint);
       _takeSnapshot(startPoint, forEyedropper: true);
       drawingContent = newContent;
-    } else if (_paintContent is BlurContent) {
-      newContent = _paintContent.copy();
+    } else if (tool is BlurContent) {
+      newContent = tool.copy();
       final blur = newContent as BlurContent;
       blur.strength = drawConfig.value.strength;
       blur.paint = drawConfig.value.paint.copyWith();
@@ -2086,8 +2107,8 @@ class DrawingController extends ChangeNotifier {
       cachedImage = null;
       _refresh();
       _refreshDeep();
-    } else if (_paintContent is SmudgeContent) {
-      newContent = _paintContent.copy();
+    } else if (tool is SmudgeContent) {
+      newContent = tool.copy();
       final smudge = newContent as SmudgeContent;
       smudge.strength = drawConfig.value.strength;
       smudge.paint = drawConfig.value.paint.copyWith();
@@ -2120,14 +2141,14 @@ class DrawingController extends ChangeNotifier {
       cachedImage = null;
       _refresh();
       _refreshDeep();
-    } else if (_paintContent is FillContent) {
-      newContent = _paintContent.copy();
+    } else if (tool is FillContent) {
+      newContent = tool.copy();
       newContent.paint = drawConfig.value.paint.copyWith();
       newContent.startDraw(startPoint);
       drawingContent = newContent;
       _isDrawingValidContent = true;
     } else {
-      newContent = _paintContent.copy();
+      newContent = tool.copy();
       newContent.paint = drawConfig.value.paint;
       if (activeLayer.value!.alphaLock && newContent is! Lasso) {
         // Marks the stroke as alpha-locked (see isAlphaLockedContent).

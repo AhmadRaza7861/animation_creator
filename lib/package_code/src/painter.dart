@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'drawing_controller.dart';
+import '../../core/services/stylus_prefs.dart';
 import '../paint_contents.dart';
 import 'helper/layer_compositor.dart';
 import 'paint_contents/layer_data.dart'
@@ -100,6 +101,8 @@ class _PainterState extends State<Painter> {
   ///
   /// Handle pointer down event
   void _onPointerDown(PointerDownEvent pde) {
+    // Stylus-only: fingers never draw and never cancel a pen stroke.
+    if (StylusPrefs.ignoresForDrawing(pde)) return;
     _activePointers.add(pde.pointer);
 
     if (_activePointers.length >= 2 ||
@@ -112,7 +115,9 @@ class _PainterState extends State<Painter> {
 
     if (widget.isDrawingEnabled) {
       // 手掌拒绝检测
-      if (widget.enablePalmRejection) {
+      if (widget.enablePalmRejection &&
+          StylusPrefs.palmRejection.value &&
+          !StylusPrefs.isStylus(pde)) {
         // 检测触摸面积过大（可能是手掌）
         // size 值通常在 0-20 之间，手掌通常 > 15
         if (pde.size > 15.0) {
@@ -133,11 +138,20 @@ class _PainterState extends State<Painter> {
         _lastTouchTime = now;
       }
 
-      widget.drawingController.startDraw(
-        pde.localPosition,
-        pde.pressure,
-        pde.timeStamp,
-      );
+      if (StylusPrefs.wantsEraser(pde)) {
+        widget.drawingController.startDrawWithTool(
+          Eraser(),
+          pde.localPosition,
+          pde.pressure,
+          pde.timeStamp,
+        );
+      } else {
+        widget.drawingController.startDraw(
+          pde.localPosition,
+          pde.pressure,
+          pde.timeStamp,
+        );
+      }
     }
 
     widget.onPointerDown?.call(pde);
@@ -147,6 +161,8 @@ class _PainterState extends State<Painter> {
   ///
   /// Handle pointer move event
   void _onPointerMove(PointerMoveEvent pme) {
+    // Pointers that were ignored or palm-rejected never move the stroke.
+    if (!_activePointers.contains(pme.pointer)) return;
     if (_activePointers.length >= 2 || !widget.drawingController.couldDrawing) {
       if (widget.drawingController.hasPaintingContent) {
         widget.drawingController.cancelDraw();
@@ -168,7 +184,8 @@ class _PainterState extends State<Painter> {
   ///
   /// Handle pointer up event
   void _onPointerUp(PointerUpEvent pue) {
-    _activePointers.remove(pue.pointer);
+    // An ignored / palm-rejected pointer lifting must not end another stroke.
+    if (!_activePointers.remove(pue.pointer)) return;
 
     if (widget.drawingController.hasPaintingContent) {
       if (widget.drawingController.isNavigating ||
@@ -196,7 +213,7 @@ class _PainterState extends State<Painter> {
   ///
   /// Handle pointer cancel event
   void _onPointerCancel(PointerCancelEvent pce) {
-    _activePointers.remove(pce.pointer);
+    if (!_activePointers.remove(pce.pointer)) return;
     if (widget.drawingController.hasPaintingContent) {
       widget.drawingController.cancelDraw();
     }
