@@ -949,8 +949,9 @@ class SmudgeContent extends PaintContent {
 
   /// Canvas resize: the stroke moves by [delta] and [shifted] is the
   /// committed snapshot already redrawn onto the [newSize] canvas.
-  void adoptCanvasShift(ui.Image? shifted, Offset delta, Size newSize) {
-    points = <SmudgePoint>[for (final SmudgePoint p in points) SmudgePoint(p.point + delta, p.delta, p.pressure)];
+  void adoptCanvasShift(ui.Image? shifted, Offset delta, Size newSize,
+      [double scale = 1.0]) {
+    points = <SmudgePoint>[for (final SmudgePoint p in points) SmudgePoint(p.point * scale + delta, p.delta * scale, p.pressure)];
     if (shifted != null) {
       image = shifted;
       liveImage = null;

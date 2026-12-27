@@ -42,6 +42,31 @@ Future<Offset?> _redDot(ui.Image img) async {
   return null;
 }
 
+Future<ui.Image> _imageWithBlock(int w, int h, int x, int y, int size) async {
+  final Uint8List px = Uint8List(w * h * 4);
+  for (int yy = y; yy < y + size; yy++) {
+    for (int xx = x; xx < x + size; xx++) {
+      final int i = (yy * w + xx) * 4;
+      px[i] = 255;
+      px[i + 3] = 255;
+    }
+  }
+  final ui.ImmutableBuffer buf = await ui.ImmutableBuffer.fromUint8List(px);
+  final ui.ImageDescriptor desc = ui.ImageDescriptor.raw(buf,
+      width: w, height: h, pixelFormat: ui.PixelFormat.rgba8888);
+  final ui.Codec codec = await desc.instantiateCodec();
+  return (await codec.getNextFrame()).image;
+}
+
+/// Fit 100x100 into 100x50: half size, centred horizontally.
+CanvasShift _fit() => CanvasShift(
+      delta: CanvasShift.scaledCentreDelta(
+          const Size(100, 100), const Size(100, 50), 0.5),
+      oldSize: const Size(100, 100),
+      newSize: const Size(100, 50),
+      scale: CanvasShift.fitScale(const Size(100, 100), const Size(100, 50)),
+    );
+
 void main() {
   test('fit and centre offset', () {
     expect(CanvasShift.fit(const Size(360, 600), 1.0), const Size(360, 360));
@@ -180,5 +205,121 @@ void main() {
     for (final DrawingController c in frames) {
       expect(c.drawConfig.value.size, const Size(100, 50));
     }
+  });
+
+  test('fit scale and offset', () {
+    expect(CanvasShift.fitScale(const Size(100, 100), const Size(100, 50)), 0.5);
+    expect(CanvasShift.fitScale(const Size(100, 50), const Size(100, 100)), 1.0);
+    expect(CanvasShift.scaledCentreDelta(const Size(100, 100), const Size(100, 50), 0.5),
+        const Offset(25, 0));
+    expect(CanvasShift.scaledCentreDelta(const Size(100, 50), const Size(100, 100), 1.0),
+        const Offset(0, 25));
+  });
+
+  test('fit scales points, line widths, radii, text, images and paths', () async {
+    final PencilLine pencil = PencilLine.data(
+        points: const <Offset>[Offset(10, 20), Offset(90, 80)], paint: _p());
+    final SmoothLine smooth = SmoothLine.data(
+        points: const <Offset>[Offset(0, 0)], strokeWidthList: <double>[6], paint: _p());
+    final Circle circle = Circle.data(
+        center: const Offset(50, 50),
+        radius: 20,
+        startPoint: const Offset(50, 50),
+        endPoint: const Offset(70, 50),
+        paint: _p());
+    final TextContent text = TextContent.data(
+        offset: const Offset(40, 40), text: 'Hi', scale: 2, rotation: 0,
+        fontSize: 24, isBold: false, paint: _p());
+    final ImageContent image = ImageContent.data(
+        startPoint: const Offset(10, 10), size: const Offset(40, 20), paint: _p());
+    final ImageContent fullImage =
+        ImageContent.data(startPoint: Offset.zero, size: Offset.zero, paint: _p());
+    final DrawPath path = DrawPath()
+      ..moveTo(10, 10)
+      ..relativeLineTo(20, 0);
+    final Eraser eraser = Eraser.data(drawPath: path, paint: _p());
+    final LayerData layer = LayerData(id: 'l', history: <PaintContent>[
+      pencil, smooth, circle, text, image, fullImage, eraser,
+    ], currentIndex: 7);
+
+    await _fit().shiftLayer(layer);
+
+    expect(pencil.points, const <Offset>[Offset(30, 10), Offset(70, 40)]);
+    expect(pencil.paint.strokeWidth, 2);
+    expect(smooth.strokeWidthList, <double>[3]);
+    expect(circle.center, const Offset(50, 25));
+    expect(circle.radius, 10);
+    expect(circle.endPoint, const Offset(60, 25));
+    expect(text.offset, const Offset(45, 20));
+    expect(text.scale, 1);
+    expect(image.startPoint, const Offset(30, 5));
+    expect(image.size, const Offset(20, 10));
+    expect(fullImage.startPoint, const Offset(25, 0),
+        reason: 'a full-canvas image is pinned to the old canvas area');
+    expect(fullImage.size, const Offset(50, 50));
+    final Rect b = eraser.drawPath.path.getBounds();
+    expect(b.topLeft, const Offset(30, 5));
+    expect(b.right, 40, reason: 'relative steps are scaled');
+    expect(eraser.paint.strokeWidth, 2);
+  });
+
+  test('fit scales group children and shares a paint only once', () async {
+    final Paint shared = _p();
+    final SimpleLine a = SimpleLine.data(
+        startPoint: const Offset(0, 0), endPoint: const Offset(10, 10), paint: shared);
+    final SimpleLine b = SimpleLine.data(
+        startPoint: const Offset(0, 0), endPoint: const Offset(20, 0), paint: shared);
+    final GroupContent group = GroupContent(
+        children: <PaintContent>[a], boundsOffset: const Offset(20, 20));
+    final OffsetContent off = OffsetContent(b, const Offset(10, 10));
+    final LayerData layer =
+        LayerData(id: 'l', history: <PaintContent>[group, off], currentIndex: 2);
+
+    await _fit().shiftLayer(layer);
+
+    expect(group.boundsOffset, const Offset(35, 10));
+    expect((group.children.single as SimpleLine).endPoint, const Offset(5, 5),
+        reason: 'children are relative: scaled, not moved');
+    final OffsetContent movedOff = layer.history[1] as OffsetContent;
+    expect(movedOff.id, off.id);
+    expect(movedOff.shiftOffset, const Offset(5, 5));
+    expect(b.endPoint, const Offset(35, 0));
+    expect(shared.strokeWidth, 2, reason: 'a shared paint is scaled once');
+  });
+
+  test('fit redraws the fill picture scaled and centred', () async {
+    final ui.Image src = await _imageWithBlock(100, 100, 40, 60, 4);
+    final FillContent fill = FillContent.data(image: src, paint: _p());
+    final LayerData layer =
+        LayerData(id: 'l', history: <PaintContent>[fill], currentIndex: 1);
+
+    await _fit().shiftLayer(layer);
+
+    expect(fill.image!.width, 100);
+    expect(fill.image!.height, 50);
+    final Offset? dot = await _redDot(fill.image!);
+    expect(dot, isNotNull);
+    expect((dot! - const Offset(45, 30)).distance, lessThan(1.5));
+  });
+
+  test('fit on every frame', () async {
+    DrawingController frame(double y) {
+      final DrawingController c = DrawingController();
+      c.drawConfig.value = c.drawConfig.value.copyWith(size: const Size(100, 100));
+      c.layers.first.history.add(SimpleLine.data(
+          startPoint: Offset(0, y), endPoint: Offset(100, y), paint: _p()));
+      c.layers.first.currentIndex = 1;
+      return c;
+    }
+
+    final List<DrawingController> frames = <DrawingController>[frame(50), frame(100)];
+    await CanvasShift.shiftFrames(frames,
+        target: const Size(100, 50), fallback: const Size(100, 100), fitContent: true);
+
+    SimpleLine line(DrawingController c) => c.layers.first.history.single as SimpleLine;
+    expect(line(frames[0]).startPoint, const Offset(25, 25));
+    expect(line(frames[0]).endPoint, const Offset(75, 25));
+    expect(line(frames[1]).startPoint, const Offset(25, 50));
+    expect(line(frames[1]).paint.strokeWidth, 2);
   });
 }
