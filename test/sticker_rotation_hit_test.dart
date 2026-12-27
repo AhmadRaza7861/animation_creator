@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dummy/core/constants/app_colors.dart';
 import 'package:dummy/features/editor/presentation/widgets/sticker_widgets/shape_sticker_widget.dart';
 import 'package:dummy/features/editor/presentation/widgets/sticker_widgets/text_sticker_widget.dart';
 import 'package:dummy/package_code/paint_contents.dart';
@@ -50,7 +51,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final rotateIconFinder = find.byIcon(Icons.rotate_right_rounded);
+    // The orange icon is the free-rotation drag handle. A second, white
+    // rotate icon lives in the floating pill ("Rotate 90°" button).
+    final rotateIconFinder = find.byWidgetPredicate(
+      (w) =>
+          w is Icon &&
+          w.icon == Icons.rotate_right_rounded &&
+          w.color == ColorConstants.primary,
+    );
     expect(rotateIconFinder, findsOneWidget);
 
     final rotateCenter = tester.getCenter(rotateIconFinder);

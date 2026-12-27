@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dummy/core/constants/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dummy/package_code/src/draw_path/draw_path.dart';
 import 'package:dummy/package_code/paint_contents.dart';
@@ -239,7 +240,17 @@ void main() {
       expect(find.byType(ShapeStickerWidget), findsOneWidget);
       expect(find.byIcon(Icons.flip_rounded), findsOneWidget);
       expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.rotate_right_rounded), findsOneWidget);
+      // Free-rotation handle (orange) + "Rotate 90°" pill button (white).
+      expect(find.byIcon(Icons.rotate_right_rounded), findsNWidgets(2));
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Icon &&
+              w.icon == Icons.rotate_right_rounded &&
+              w.color == ColorConstants.primary,
+        ),
+        findsOneWidget,
+      );
 
       // Tap Flip icon on micro-pill
       expect(sticker.flipX, isFalse);
