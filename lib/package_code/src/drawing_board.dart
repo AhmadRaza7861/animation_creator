@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'helper/board_view_math.dart';
+import '../../core/services/stylus_prefs.dart';
 import 'drawing_controller.dart';
 
 import '../paint_contents.dart';
@@ -245,6 +246,8 @@ class _DrawingBoardState extends State<DrawingBoard>
   // Angle readout shown while the canvas is being rotated.
   final ValueNotifier<bool> _showAngle = ValueNotifier<bool>(false);
   final Map<int, Offset> _activePointers = <int, Offset>{};
+  /// Stylus pointers currently down (stylus-only mode ignores fingers then).
+  final Set<int> _stylusPointers = <int>{};
   Map<int, Offset> _lastPointers = <int, Offset>{};
   bool _isNavigating = false;
 
@@ -310,6 +313,13 @@ class _DrawingBoardState extends State<DrawingBoard>
   }
 
   void _onPointerDown(PointerDownEvent event) {
+    if (StylusPrefs.stylusOnly.value) {
+      if (StylusPrefs.isStylus(event)) {
+        _stylusPointers.add(event.pointer);
+      } else if (_stylusPointers.isNotEmpty) {
+        return; // hand resting on the screen while the pen draws
+      }
+    }
     final bool isFirstPointer = _activePointers.isEmpty;
     _activePointers[event.pointer] = event.localPosition;
     _tapTrackDown(event, isFirstPointer);
@@ -344,8 +354,22 @@ class _DrawingBoardState extends State<DrawingBoard>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
+    final Offset? previous = _activePointers[event.pointer];
+    if (previous == null) return; // ignored pointer
     _activePointers[event.pointer] = event.localPosition;
     _tapTrackMove(event);
+
+    // Stylus-only: a single finger pans the canvas (it never draws).
+    if (!_isNavigating &&
+        _activePointers.length == 1 &&
+        widget.boardPanEnabled &&
+        StylusPrefs.ignoresForDrawing(event)) {
+      final Offset d = event.localPosition - previous;
+      if (d != Offset.zero) {
+        _effectiveTransformController.value =
+            Matrix4.translationValues(d.dx, d.dy, 0.0) * _effectiveTransformController.value;
+      }
+    }
 
     if (_isNavigating && _activePointers.length >= 2) {
       _handleMultiTouchTransform();
@@ -358,7 +382,8 @@ class _DrawingBoardState extends State<DrawingBoard>
   }
 
   void _onPointerUp(PointerUpEvent event) {
-    _activePointers.remove(event.pointer);
+    _stylusPointers.remove(event.pointer);
+    if (_activePointers.remove(event.pointer) == null) return; // ignored pointer
     final int count = _activePointers.length;
     if (count == 0) {
       _tapTrackAllUp(event.timeStamp);
@@ -396,7 +421,8 @@ class _DrawingBoardState extends State<DrawingBoard>
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
-    _activePointers.remove(event.pointer);
+    _stylusPointers.remove(event.pointer);
+    if (_activePointers.remove(event.pointer) == null) return; // ignored pointer
     _tapCandidate = false; // cancelled gestures never count as taps
     final int count = _activePointers.length;
 

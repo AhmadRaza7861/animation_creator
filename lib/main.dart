@@ -17,6 +17,7 @@ import 'core/services/analytics_service.dart';
 import 'core/utils/app_path_provider.dart';
 import 'core/services/runtime_font_service.dart';
 import 'core/services/stabilizer_prefs.dart';
+import 'core/services/stylus_prefs.dart';
 import 'features/projects/data/project_repository.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
 import 'package_code/src/paint_contents/paper_tooth.dart';
@@ -57,6 +58,7 @@ void main() async {
   unawaited(AppPathProvider.cleanStaleTempWorkDirs());
   // Restore the user's brush stabilizer setting (tiny file, non-blocking).
   unawaited(StabilizerPrefs.load());
+  unawaited(StylusPrefs.load());
   AnalyticsService.instance.syncDefaultUserProperties(
     languageCode: LanguageService.currentLocale.languageCode,
     themeMode: 'light',
