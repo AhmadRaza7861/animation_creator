@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import '../../../../core/utils/foreground_gate.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/painting.dart';
 import '../../../../core/utils/app_path_provider.dart';
@@ -571,6 +572,10 @@ class ProjectRepository {
         if (!ProjectThumbnailHelper.stateHasVisualContent(state)) {
           return null;
         }
+        // Thumbnail backfill is optional: never start this GPU render while
+        // the app is leaving / in the background (ANR on surface destroy).
+        // It is retried the next time the project list loads.
+        if (!ForegroundGate.isForeground) return null;
         thumbBytes = await ProjectThumbnailHelper.renderFromState(state);
         if (thumbBytes == null || thumbBytes.isEmpty) {
           return null;
