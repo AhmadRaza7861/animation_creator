@@ -498,6 +498,7 @@ class CanvasArea extends ConsumerWidget {
         final double maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 400.0;
         final double maxH = constraints.maxHeight.isFinite ? constraints.maxHeight : 400.0;
         final double ratio = controller.aspectRatio;
+        controller.canvasViewportSize = Size(maxW, maxH);
 
         double canvasWidth;
         double canvasHeight;

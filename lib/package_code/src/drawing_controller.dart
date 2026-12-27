@@ -1432,6 +1432,14 @@ class DrawingController extends ChangeNotifier {
   /// Get drawing start point
   Offset? get startPoint => _startPoint;
 
+  /// Content was moved from outside (canvas resize): forget every raster
+  /// cache built for the old layout and adopt [newSize].
+  void resetAfterContentShift(Size newSize) {
+    _invalidateRasterCache();
+    drawConfig.value = drawConfig.value.copyWith(size: newSize);
+    updateSnapshot();
+  }
+
   /// Set drawing board size
   void setBoardSize(Size? size) {
     final Size? oldSize = drawConfig.value.size;
