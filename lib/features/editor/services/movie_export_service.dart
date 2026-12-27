@@ -16,6 +16,7 @@ import '../../../../package_code/src/paint_contents/shape_sticker.dart';
 import '../../../../package_code/src/paint_contents/group.dart';
 import '../../../../package_code/src/paint_contents/clipped.dart';
 import '../../../../package_code/src/paint_contents/paint_content.dart';
+import '../../../../package_code/src/paint_contents/layer_data.dart';
 import '../presentation/controllers/editor_controller.dart';
 import '../../projects/presentation/widgets/preview_pattern_painter.dart';
 import '../../audio/domain/models/audio_project_state.dart';
@@ -29,6 +30,10 @@ class ExportOptions {
   final bool transparentBackground;
   final bool includeWatermark;
 
+  /// MP4 only: show each frame being drawn stroke by stroke, then play the
+  /// finished animation once. Audio is left out (it would not line up).
+  final bool timeLapse;
+
   ExportOptions({
     required this.movieName,
     required this.format,
@@ -36,7 +41,15 @@ class ExportOptions {
     required this.fps,
     this.transparentBackground = false,
     this.includeWatermark = true,
+    this.timeLapse = false,
   });
+}
+
+/// One output image: a frame, optionally with layers cut to fewer steps.
+class TimeLapseJob {
+  const TimeLapseJob(this.canvas, [this.layers]);
+  final DrawingController canvas;
+  final List<LayerData>? layers;
 }
 
 class MovieExportService {
@@ -84,7 +97,18 @@ class MovieExportService {
       final bool isPngSequence = options.format.toUpperCase() == 'PNG';
       // If user only created 1 frame, write fps frames (1 full second) so FFmpeg has a valid sequence.
       // A PNG sequence needs every frame exactly once.
-      final int renderCount = (totalFrames == 1 && !isPngSequence) ? fps : totalFrames;
+      final bool isTimeLapse = options.timeLapse &&
+          options.format.toUpperCase() == 'MP4';
+      final List<TimeLapseJob> jobs = isTimeLapse
+          ? buildTimeLapseJobs(canvases, fps)
+          : <TimeLapseJob>[
+              for (int i = 0;
+                  i < ((totalFrames == 1 && !isPngSequence) ? fps : totalFrames);
+                  i++)
+                TimeLapseJob(canvases[i < totalFrames ? i : 0]),
+            ];
+      final int renderCount = jobs.length;
+      final int encodeFps = isTimeLapse ? timeLapseFps : fps;
       final double renderShare = isPngSequence ? 0.85 : 0.45;
 
       // 2. Render each canvas frame to PNG
@@ -100,10 +124,10 @@ class MovieExportService {
           throw Exception('Export cancelled');
         }
 
-        final int canvasIndex = i < totalFrames ? i : 0;
-        final DrawingController canvas = canvases[canvasIndex];
+        final TimeLapseJob job = jobs[i];
         final Uint8List pngBytes = await _renderCanvasToPng(
-          controller: canvas,
+          controller: job.canvas,
+          layersOverride: job.layers,
           targetSize: options.outputSize,
           background: effectiveBg,
           transparentBackground: options.transparentBackground,
@@ -148,7 +172,7 @@ class MovieExportService {
 
       // Check for valid audio clips to mix
       final List<({AudioClip clip, double trackVolume})> activeClipsWithVol = [];
-      if (!isGif && audioState != null) {
+      if (!isGif && !isTimeLapse && audioState != null) {
         for (final track in audioState.tracks) {
           if (!audioState.isTrackActive(track)) continue;
           for (final clip in track.clips) {
@@ -185,7 +209,7 @@ class MovieExportService {
 
         args = [
           '-y',
-          '-framerate', '$fps',
+          '-framerate', '$encodeFps',
           '-i', inputPattern,
           ...audioInputs,
           '-filter_complex', audioFilter,
@@ -204,7 +228,7 @@ class MovieExportService {
       } else {
         args = [
           '-y',
-          '-framerate', '$fps',
+          '-framerate', '$encodeFps',
           '-i', inputPattern,
           '-c:v', 'libx264',
           '-pix_fmt', 'yuv420p',
@@ -257,8 +281,8 @@ class MovieExportService {
         null,
         (statistics) {
           final int frameNumber = statistics.getVideoFrameNumber();
-          if (frameNumber > 0 && totalFrames > 0) {
-            final double encodingProgress = (frameNumber / totalFrames).clamp(0.0, 1.0);
+          if (frameNumber > 0 && renderCount > 0) {
+            final double encodingProgress = (frameNumber / renderCount).clamp(0.0, 1.0);
             final double overall = 0.55 + (0.45 * encodingProgress);
             onProgress(overall.clamp(0.0, 0.99), 'Encoding ${options.format}...');
           }
@@ -331,6 +355,7 @@ class MovieExportService {
 
   static Future<Uint8List> _renderCanvasToPng({
     required DrawingController controller,
+    List<LayerData>? layersOverride,
     required Size targetSize,
     required CanvasBackground background,
     required bool transparentBackground,
@@ -362,8 +387,9 @@ class MovieExportService {
       }
     }
 
+    final List<LayerData> layers = layersOverride ?? controller.layers;
     try {
-      for (final layer in controller.layers) {
+      for (final layer in layers) {
         if (!layer.isVisible || layer.isGuide || layer.name == 'Stencil Guide') continue;
         final effective = layer.getEffectiveHistory();
         for (final item in effective) {
@@ -408,7 +434,7 @@ class MovieExportService {
       compositeLayers(
         canvas,
         Offset.zero & sourceSize,
-        controller.layers,
+        layers,
         skip: (layer) => layer.isGuide || layer.name == 'Stencil Guide',
         drawContent: (c, layer) => layer.drawHistory(c, sourceSize, false),
       );
@@ -433,6 +459,81 @@ class MovieExportService {
         temp.image = null;
       }
     }
+  }
+
+  /// Video frame rate of a time-lapse.
+  static const int timeLapseFps = 24;
+
+  /// Rough cap on drawing-progress images in one time-lapse.
+  static const int timeLapseBudget = 900;
+
+  /// Splits a frame's drawing into at most [maxSamples] steps. [counts] is the
+  /// number of history steps per layer; layers are revealed bottom to top.
+  /// Each result is the step index per layer; the last one is [counts].
+  static List<List<int>> timeLapseLayerSteps(List<int> counts, int maxSamples) {
+    final int total = counts.fold(0, (int a, int b) => a + b);
+    if (total <= 0) return <List<int>>[List<int>.of(counts)];
+    final int samples = maxSamples.clamp(1, total);
+    final List<List<int>> out = <List<int>>[];
+    for (int j = 1; j <= samples; j++) {
+      int left = (total * j / samples).ceil();
+      final List<int> step = <int>[];
+      for (final int c in counts) {
+        final int take = left < c ? left : c;
+        step.add(take);
+        left -= take;
+      }
+      out.add(step);
+    }
+    return out;
+  }
+
+  static bool _timeLapseCounts(LayerData l) =>
+      l.isVisible && !l.isGuide && l.name != 'Stencil Guide';
+
+  /// Images for a time-lapse: a blank start, each frame drawn step by step and
+  /// held briefly, then the finished animation played once at [fps].
+  static List<TimeLapseJob> buildTimeLapseJobs(
+    List<DrawingController> canvases,
+    int fps, {
+    int budget = timeLapseBudget,
+  }) {
+    final List<TimeLapseJob> jobs = <TimeLapseJob>[];
+    if (canvases.isEmpty) return jobs;
+    final int perFrame = (budget ~/ canvases.length).clamp(2, 60);
+    final int hold = canvases.length > 60 ? 1 : 6;
+
+    List<LayerData> cut(DrawingController c, List<int> steps) {
+      int k = 0;
+      return <LayerData>[
+        for (final LayerData l in c.layers)
+          _timeLapseCounts(l)
+              ? l.copyWith(history: l.history, currentIndex: steps[k++])
+              : l,
+      ];
+    }
+
+    for (int f = 0; f < canvases.length; f++) {
+      final DrawingController c = canvases[f];
+      final List<int> counts = <int>[
+        for (final LayerData l in c.layers)
+          if (_timeLapseCounts(l)) l.currentIndex.clamp(0, l.history.length),
+      ];
+      if (f == 0) jobs.add(TimeLapseJob(c, cut(c, List<int>.filled(counts.length, 0))));
+      for (final List<int> steps in timeLapseLayerSteps(counts, perFrame)) {
+        jobs.add(TimeLapseJob(c, cut(c, steps)));
+      }
+      for (int h = 1; h < hold; h++) {
+        jobs.add(TimeLapseJob(c));
+      }
+    }
+    final int repeat = (timeLapseFps / (fps > 0 ? fps : 12)).round().clamp(1, timeLapseFps);
+    for (final DrawingController c in canvases) {
+      for (int r = 0; r < repeat; r++) {
+        jobs.add(TimeLapseJob(c));
+      }
+    }
+    return jobs;
   }
 
   static void _drawWatermark(Canvas canvas, Size canvasSize) {

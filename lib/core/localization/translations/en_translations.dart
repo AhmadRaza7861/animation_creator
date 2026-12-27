@@ -655,6 +655,8 @@ const Map<String, String> enTranslations = {
   'palmRejectionSubtitle': 'Ignore your hand resting on the screen',
   'stylusEraserTitle': 'Stylus eraser',
   'stylusEraserSubtitle': 'The eraser end or side button erases',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Shows each frame being drawn, then plays it',
   'nameYourAnimation': 'Name Your Animation',
   'newProject': 'New Project',
   'noBrushSelected': 'No brush selected',

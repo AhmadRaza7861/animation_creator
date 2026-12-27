@@ -660,6 +660,8 @@ const Map<String, String> zhTranslations = {
   'palmRejectionSubtitle': '忽略放在屏幕上的手掌',
   'stylusEraserTitle': '触控笔橡皮擦',
   'stylusEraserSubtitle': '笔尾橡皮擦或侧键用于擦除',
+  'timeLapse': '延时绘画',
+  'timeLapseSub': '展示每一帧的绘制过程，然后播放动画',
   'nameYourAnimation': '命名您的动画',
   'newProject': '新建项目',
   'noBrushSelected': '未选择画笔',

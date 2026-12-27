@@ -660,6 +660,8 @@ const Map<String, String> deTranslations = {
   'palmRejectionSubtitle': 'Auf dem Bildschirm liegende Hand ignorieren',
   'stylusEraserTitle': 'Stift-Radierer',
   'stylusEraserSubtitle': 'Radiererende oder Seitentaste radiert',
+  'timeLapse': 'Zeitraffer',
+  'timeLapseSub': 'Zeigt, wie jedes Bild gezeichnet wird, dann die Animation',
   'nameYourAnimation': 'Benenne deine Animation',
   'newProject': 'Neues Projekt',
   'noBrushSelected': 'Kein Pinsel ausgewählt',

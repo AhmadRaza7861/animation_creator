@@ -53,6 +53,7 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
   late OutputSizePreset _selectedPreset;
   bool _transparentBackground = false;
   bool _includeWatermark = true;
+  bool _timeLapse = false;
 
   static const List<OutputSizePreset> _presets = [
     OutputSizePreset(
@@ -305,6 +306,7 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
       fps: widget.fps,
       transparentBackground: _transparentBackground,
       includeWatermark: _includeWatermark,
+      timeLapse: _timeLapse && _format == 'MP4',
     );
 
     AnalyticsService.instance.logExportStarted(
@@ -528,6 +530,22 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
                               },
                             ),
                           ),
+
+                          if (_format == 'MP4') ...[
+                            const Divider(height: 1, color: ColorConstants.border_color),
+                            _buildSettingTile(
+                              key: const ValueKey('time_lapse_switch'),
+                              icon: Icons.timelapse_rounded,
+                              title: context.tr('timeLapse'),
+                              subtitle: context.tr('timeLapseSub'),
+                              trailing: Switch(
+                                value: _timeLapse,
+                                activeColor: ColorConstants.primary,
+                                activeTrackColor: ColorConstants.primaryLight,
+                                onChanged: (val) => setState(() => _timeLapse = val),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -699,6 +717,7 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
   }
 
   Widget _buildSettingTile({
+    Key? key,
     required IconData icon,
     required String title,
     String? subtitle,
@@ -706,6 +725,7 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
     VoidCallback? onTap,
   }) {
     return InkWell(
+      key: key,
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
       child: Padding(

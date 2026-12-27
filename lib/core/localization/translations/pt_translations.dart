@@ -660,6 +660,8 @@ const Map<String, String> ptTranslations = {
   'palmRejectionSubtitle': 'Ignorar a mão apoiada na tela',
   'stylusEraserTitle': 'Borracha da caneta',
   'stylusEraserSubtitle': 'A ponta borracha ou o botão lateral apagam',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Mostra cada quadro sendo desenhado e depois reproduz',
   'nameYourAnimation': 'Dê um Nome à sua Animação',
   'newProject': 'Novo Projeto',
   'noBrushSelected': 'Nenhum pincel selecionado',
