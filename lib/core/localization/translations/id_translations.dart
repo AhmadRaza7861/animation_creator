@@ -660,6 +660,8 @@ const Map<String, String> idTranslations = {
   'palmRejectionSubtitle': 'Abaikan tangan yang bersandar di layar',
   'stylusEraserTitle': 'Penghapus stilus',
   'stylusEraserSubtitle': 'Ujung penghapus atau tombol samping menghapus',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Menampilkan proses menggambar tiap frame, lalu memutarnya',
   'nameYourAnimation': 'Beri Nama Animasi Anda',
   'newProject': 'Proyek Baru',
   'noBrushSelected': 'Tidak ada kuas yang dipilih',

@@ -660,6 +660,8 @@ const Map<String, String> itTranslations = {
   'palmRejectionSubtitle': 'Ignora la mano appoggiata sullo schermo',
   'stylusEraserTitle': 'Gomma del pennino',
   'stylusEraserSubtitle': 'L’estremità gomma o il tasto laterale cancellano',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Mostra il disegno di ogni fotogramma, poi lo riproduce',
   'nameYourAnimation': 'Dai un Nome alla tua Animazione',
   'newProject': 'Nuovo Progetto',
   'noBrushSelected': 'Nessun pennello selezionato',

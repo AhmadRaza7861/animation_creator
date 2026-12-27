@@ -660,6 +660,8 @@ const Map<String, String> hiTranslations = {
   'palmRejectionSubtitle': 'स्क्रीन पर टिके हाथ को अनदेखा करें',
   'stylusEraserTitle': 'स्टाइलस इरेज़र',
   'stylusEraserSubtitle': 'इरेज़र वाला सिरा या साइड बटन मिटाता है',
+  'timeLapse': 'टाइम-लैप्स',
+  'timeLapseSub': 'हर फ़्रेम बनते हुए दिखाता है, फिर चलाता है',
   'nameYourAnimation': 'अपने एनिमेशन का नाम दें',
   'newProject': 'नया प्रोजेक्ट',
   'noBrushSelected': 'कोई ब्रश नहीं चुना गया',

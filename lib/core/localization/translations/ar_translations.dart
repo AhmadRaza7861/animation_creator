@@ -660,6 +660,8 @@ const Map<String, String> arTranslations = {
   'palmRejectionSubtitle': 'تجاهل اليد المستندة على الشاشة',
   'stylusEraserTitle': 'ممحاة القلم',
   'stylusEraserSubtitle': 'طرف الممحاة أو الزر الجانبي يمسح',
+  'timeLapse': 'فاصل زمني',
+  'timeLapseSub': 'يعرض رسم كل إطار ثم يشغّل الرسوم',
   'nameYourAnimation': 'سمّ رسمك المتحرك',
   'newProject': 'مشروع جديد',
   'noBrushSelected': 'لم يتم تحديد فرشاة',

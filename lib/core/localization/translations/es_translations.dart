@@ -660,6 +660,8 @@ const Map<String, String> esTranslations = {
   'palmRejectionSubtitle': 'Ignorar la mano apoyada en la pantalla',
   'stylusEraserTitle': 'Borrador del lápiz',
   'stylusEraserSubtitle': 'El extremo borrador o el botón lateral borran',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Muestra cómo se dibuja cada fotograma y luego lo reproduce',
   'nameYourAnimation': 'Nombra tu Animación',
   'newProject': 'Nuevo Proyecto',
   'noBrushSelected': 'Ningún pincel seleccionado',

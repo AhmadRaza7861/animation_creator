@@ -27,6 +27,11 @@ class ShareMovieScreen extends StatefulWidget {
 }
 
 class _ShareMovieScreenState extends State<ShareMovieScreen> {
+  /// Frame rate of the file itself (a time-lapse is always 24 fps).
+  int get _videoFps => widget.options.timeLapse
+      ? MovieExportService.timeLapseFps
+      : widget.options.fps;
+
   VideoPlayerController? _videoController;
   bool _isVideoInitialized = false;
   bool _isGif = false;
@@ -109,7 +114,7 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
         builder: (_) => FullscreenPlayerScreen(
           filePath: widget.filePath,
           format: widget.options.format,
-          fps: widget.options.fps,
+          fps: _videoFps,
         ),
       ),
     );
@@ -505,7 +510,7 @@ class _ShareMovieScreenState extends State<ShareMovieScreen> {
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    '${widget.options.fps} FPS • ${widget.options.outputSize.width.toInt()}x${widget.options.outputSize.height.toInt()}',
+                                    '$_videoFps FPS • ${widget.options.outputSize.width.toInt()}x${widget.options.outputSize.height.toInt()}',
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 11,

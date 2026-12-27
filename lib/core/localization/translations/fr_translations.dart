@@ -660,6 +660,8 @@ const Map<String, String> frTranslations = {
   'palmRejectionSubtitle': 'Ignorer la main posée sur l’écran',
   'stylusEraserTitle': 'Gomme du stylet',
   'stylusEraserSubtitle': 'Le bout gomme ou le bouton latéral efface',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Montre le dessin de chaque image, puis l’anime',
   'nameYourAnimation': 'Nommez votre animation',
   'newProject': 'Nouveau projet',
   'noBrushSelected': 'Aucun pinceau sélectionné',

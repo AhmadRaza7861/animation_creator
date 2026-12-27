@@ -660,6 +660,8 @@ const Map<String, String> koTranslations = {
   'palmRejectionSubtitle': '화면에 닿은 손바닥을 무시합니다',
   'stylusEraserTitle': '스타일러스 지우개',
   'stylusEraserSubtitle': '지우개 끝이나 측면 버튼으로 지웁니다',
+  'timeLapse': '타임랩스',
+  'timeLapseSub': '각 프레임을 그리는 과정을 보여준 뒤 재생합니다',
   'nameYourAnimation': '애니메이션 이름 지정',
   'newProject': '새 프로젝트',
   'noBrushSelected': '선택된 브러시 없음',
