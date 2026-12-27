@@ -7,6 +7,7 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import '../../../../core/utils/app_path_provider.dart';
 import '../../../../package_code/src/drawing_controller.dart';
+import '../../../../package_code/src/helper/layer_compositor.dart';
 import '../../../../package_code/src/paint_contents/image.dart';
 import '../../../../package_code/src/paint_contents/shape_sticker.dart';
 import '../../../../package_code/src/paint_contents/group.dart';
@@ -380,21 +381,13 @@ class MovieExportService {
 
       // 2. Draw Layers
       canvas.saveLayer(Offset.zero & sourceSize, Paint());
-      for (int i = controller.layers.length - 1; i >= 0; i--) {
-        final layer = controller.layers[i];
-        if (!layer.isVisible || layer.isGuide || layer.name == 'Stencil Guide') continue;
-
-        canvas.saveLayer(
-          Offset.zero & sourceSize,
-          Paint()
-            ..blendMode = layer.blendMode
-            ..color = Colors.white.withValues(alpha: layer.opacity.clamp(0.0, 1.0)),
-        );
-
-        layer.drawHistory(canvas, sourceSize, false);
-
-        canvas.restore();
-      }
+      compositeLayers(
+        canvas,
+        Offset.zero & sourceSize,
+        controller.layers,
+        skip: (layer) => layer.isGuide || layer.name == 'Stencil Guide',
+        drawContent: (c, layer) => layer.drawHistory(c, sourceSize, false),
+      );
       canvas.restore(); // restore layer stack
 
       // 3. Draw Watermark if enabled
