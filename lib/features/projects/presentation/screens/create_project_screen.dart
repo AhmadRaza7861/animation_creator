@@ -30,12 +30,18 @@ class CreateProjectScreen extends StatefulWidget {
   final TemplateMode? templateMode;
   final String? projectId;
 
+  /// Editing from inside the editor: the aspect ratio may change. The
+  /// screen then pops with the new ratio (a double) and the editor moves
+  /// the drawings; otherwise it pops with true.
+  final bool allowCanvasResize;
+
   const CreateProjectScreen({
     super.key,
     required this.repository,
     this.template,
     this.templateMode,
     this.projectId,
+    this.allowCanvasResize = false,
   });
 
   @override
@@ -59,6 +65,19 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
   String _exportType = 'Mp4'; // 'Mp4' or 'GIF'
   bool _enableStickers = false;
   bool _isCreatingProject = false;
+
+  /// Ratio the project had when this screen opened (edit mode).
+  double? _loadedRatio;
+
+  bool get _ratioLocked => widget.projectId != null && !widget.allowCanvasResize;
+
+  /// New ratio picked while editing, or null if unchanged.
+  double? get _changedRatio {
+    final double? old = _loadedRatio;
+    if (widget.projectId == null || old == null || _canvasHeight <= 0) return null;
+    final double now = _canvasWidth / _canvasHeight;
+    return (now - old).abs() > 0.001 ? now : null;
+  }
 
   @override
   void initState() {
@@ -90,6 +109,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
             _backgroundPattern = bgMap['pattern'] as String?;
           }
           final double? ratio = (project.state['aspectRatio'] as num?)?.toDouble();
+          _loadedRatio = ratio;
           if (ratio != null) {
             if ((ratio - 1.0).abs() < 0.05) {
               _canvasWidth = 1000;
@@ -267,7 +287,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
           );
           if (updated) {
             if (mounted) {
-              Navigator.pop(context, true);
+              Navigator.pop(context, _changedRatio ?? true);
             }
             return;
           }
@@ -585,7 +605,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
               ),
               const SizedBox(height: 10),
               GestureDetector(
-                onTap: widget.projectId != null
+                onTap: _ratioLocked
                     ? () {
                  showToast(message: StringConstants.aspect_ratio_cannot_be_changed);
                       }
@@ -611,7 +631,7 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                       },
                 child: Container(
                   decoration: BoxDecoration(
-                    color: widget.projectId != null
+                    color: _ratioLocked
                         ? const Color(0xFFF1F2F4)
                         : const Color(0xFFF7F8FA),
                     borderRadius: BorderRadius.circular(21),
@@ -624,14 +644,14 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w400,
-                          color: widget.projectId != null
+                          color: _ratioLocked
                               ? Colors.black
                               : ColorConstants.text_color,
                         ),
                       ),
                       const Spacer(),
                       Icon(
-                        widget.projectId != null
+                        _ratioLocked
                             ? Icons.lock_outline_rounded
                             : Icons.keyboard_arrow_down,
                         color: ColorConstants.subTextColor,
@@ -640,6 +660,17 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                   ),
                 ),
               ),
+              if (widget.projectId != null && widget.allowCanvasResize) ...[
+                const SizedBox(height: 6),
+                Text(
+                  context.tr('canvasResizeHint'),
+                  key: const ValueKey('canvas_resize_hint'),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: ColorConstants.subTextColor,
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
 
               // 3. Frame Rate Dropdown

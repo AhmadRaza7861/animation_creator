@@ -183,6 +183,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
   }
 
+  /// Moves every frame onto the new canvas shape, with a progress dialog.
+  Future<void> _resizeCanvas(EditorController controller, double ratio) async {
+    AppDialogs.showProgressDialog(context, message: context.tr('resizingCanvas'));
+    bool changed = false;
+    try {
+      changed = await controller.resizeCanvas(ratio);
+    } catch (e, st) {
+      debugPrint('Canvas resize failed: $e\n$st');
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.tr(changed ? 'canvasResized' : 'canvasResizeFailed')),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
   void _showSettingsSheet(BuildContext context, EditorController controller) {
     final parentNavigator = Navigator.of(context);
     showModalBottomSheet(
@@ -270,11 +290,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                               builder: (context) => CreateProjectScreen(
                                 repository: currentController.repository,
                                 projectId: widget.projectId,
+                                allowCanvasResize: true,
                               ),
                             ),
                           );
-                          if (result == true) {
+                          if (result == true || result is double) {
                             await currentController.loadProjectData();
+                            if (result is double && mounted) {
+                              await _resizeCanvas(currentController, result);
+                            }
                             currentController.invalidateThumbnail();
                           }
                         },
