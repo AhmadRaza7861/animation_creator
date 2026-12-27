@@ -9,6 +9,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
 import '../../../../core/widgets/app_back_button.dart';
 import '../../../../package_code/src/drawing_controller.dart';
+import '../../../../package_code/src/helper/layer_compositor.dart';
 import '../../../../package_code/src/paint_contents/image.dart';
 import '../../../../package_code/src/paint_contents/fill.dart';
 import '../../../../package_code/src/paint_contents/paint_content.dart';
@@ -762,24 +763,13 @@ class FramePainter extends CustomPainter {
     canvas.scale(scaleX, scaleY);
 
     canvas.saveLayer(Offset.zero & originalSize, Paint());
-    for (int i = controller.layers.length - 1; i >= 0; i--) {
-      final layer = controller.layers[i];
-      if (!layer.isVisible || layer.isGuide || layer.name == 'Stencil Guide')
-        continue;
-
-      canvas.saveLayer(
-        Offset.zero & originalSize,
-        Paint()
-          ..blendMode = layer.blendMode
-          ..color = Colors.white.withValues(
-            alpha: layer.opacity.clamp(0.0, 1.0),
-          ),
-      );
-
-      layer.drawHistory(canvas, originalSize, true);
-
-      canvas.restore();
-    }
+    compositeLayers(
+      canvas,
+      Offset.zero & originalSize,
+      controller.layers,
+      skip: (layer) => layer.isGuide || layer.name == 'Stencil Guide',
+      drawContent: (c, layer) => layer.drawHistory(c, originalSize, true),
+    );
     canvas.restore();
     canvas.restore();
   }

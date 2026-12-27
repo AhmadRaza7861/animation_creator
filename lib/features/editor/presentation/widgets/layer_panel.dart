@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/paint_contents/layer_data.dart';
+import '../../../../package_code/src/helper/layer_compositor.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_assets.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -220,6 +221,7 @@ class _LayerPanelState extends State<LayerPanel> {
       isLocked: layer.isLocked,
       isGuide: layer.isGuide,
       alphaLock: layer.alphaLock,
+      clipToBelow: layer.clipToBelow,
       opacity: layer.opacity,
       blendMode: layer.blendMode,
       history: layer.history.map((e) => e.copy()).toList(),
@@ -254,6 +256,14 @@ class _LayerPanelState extends State<LayerPanel> {
   void _toggleAlphaLock(LayerData layer) {
     layer.alphaLock = !layer.alphaLock;
     widget.controller.refresh();
+    setState(() {});
+  }
+
+  /// Clipping mask: the layer only shows where the layer below has pixels.
+  void _toggleClip(LayerData layer) {
+    layer.clipToBelow = !layer.clipToBelow;
+    widget.controller.refresh();
+    widget.controller.updateSnapshot();
     setState(() {});
   }
 
@@ -397,15 +407,29 @@ class _LayerPanelState extends State<LayerPanel> {
   Widget _buildLayerItem(LayerData layer, int index, {Key? key}) {
     final bool isActive = widget.controller.activeLayer.value == layer;
     final bool isExpanded = _expandedLayer == layer;
+    final bool isClipped = isLayerClipped(
+      widget.controller.layers,
+      widget.controller.layers.indexOf(layer),
+    );
 
     return Column(
       key: key,
       children: [
         Container(
           color: isActive ? ColorConstants.accent.withOpacity(0.1) : Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: EdgeInsets.fromLTRB(isClipped ? 6 : 12, 8, 12, 8),
           child: Row(
             children: [
+              // Clipped layers are indented with an arrow to their base.
+              if (isClipped)
+                const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: Icon(
+                    Icons.subdirectory_arrow_right_rounded,
+                    size: 16,
+                    color: ColorConstants.accent,
+                  ),
+                ),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => _toggleVisibility(layer),
@@ -575,8 +599,11 @@ class _LayerPanelState extends State<LayerPanel> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
+                    flex: 3,
                     child: Text(
                       getLocalizedBlendModeLabel(context, layer.blendMode),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontFamily: 'Outfit',
@@ -585,7 +612,9 @@ class _LayerPanelState extends State<LayerPanel> {
                       ),
                     ),
                   ),
-                  Container(
+                  Flexible(
+                    flex: 2,
+                    child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
                       color: const Color(0xFFF1F5F9),
@@ -593,6 +622,8 @@ class _LayerPanelState extends State<LayerPanel> {
                     ),
                     child: Text(
                       context.tr('blendMode'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 10,
                         fontFamily: 'Outfit',
@@ -600,6 +631,7 @@ class _LayerPanelState extends State<LayerPanel> {
                         color: ColorConstants.mediumText,
                       ),
                     ),
+                  ),
                   ),
                   const SizedBox(width: 4),
                   const Icon(
@@ -611,6 +643,8 @@ class _LayerPanelState extends State<LayerPanel> {
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          _buildClipRow(layer),
           const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -644,6 +678,92 @@ class _LayerPanelState extends State<LayerPanel> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildClipRow(LayerData layer) {
+    final List<LayerData> layers = widget.controller.layers;
+    final int index = layers.indexOf(layer);
+    final bool hasLayerBelow = index >= 0 && index < layers.length - 1;
+    final bool on = layer.clipToBelow;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: hasLayerBelow || on ? () => _toggleClip(layer) : null,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+        decoration: BoxDecoration(
+          color: on
+              ? ColorConstants.accent.withValues(alpha: 0.08)
+              : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: on
+                ? ColorConstants.accent.withValues(alpha: 0.45)
+                : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: ColorConstants.primaryLight,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Icon(
+                Icons.subdirectory_arrow_right_rounded,
+                size: 14,
+                color: ColorConstants.accent,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    context.tr('clippingMask'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontFamily: 'Outfit',
+                      fontWeight: FontWeight.w700,
+                      color: ColorConstants.darkText,
+                    ),
+                  ),
+                  Text(
+                    context.tr(
+                      hasLayerBelow
+                          ? 'clippingMaskHint'
+                          : 'clipNeedsLayerBelow',
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: ColorConstants.mediumText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Transform.scale(
+              scale: 0.8,
+              child: Switch(
+                value: on,
+                activeThumbColor: Colors.white,
+                activeTrackColor: ColorConstants.accent,
+                onChanged: hasLayerBelow || on
+                    ? (_) => _toggleClip(layer)
+                    : null,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
