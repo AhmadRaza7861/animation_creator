@@ -20,6 +20,7 @@ import 'paint_contents/layer_data.dart';
 import 'paint_extension/ex_paint.dart';
 import 'helper/flood_fill.dart';
 import 'helper/layer_compositor.dart';
+import 'helper/raster_alpha_lock.dart';
 import 'paint_contents/eyedropper.dart';
 import 'paint_contents/blur.dart';
 import 'paint_contents/smudge.dart';
@@ -1187,6 +1188,61 @@ class DrawingController extends ChangeNotifier {
   }
 
   /// 同步生成当前画板的快照图片（0ms延迟，用于模糊和涂抹工具）
+  /// Alpha lock for smudge/blur: renders the active layer on its own and
+  /// hands its per-pixel alpha to [onMask] (asynchronously). The image size
+  /// matches [generateSnapshotSync] so the mask lines up with the tool's
+  /// pixel buffer.
+  void _requestActiveLayerAlpha(
+    Size size,
+    void Function(Uint8List mask) onMask,
+  ) {
+    final LayerData? layer = activeLayer.value;
+    if (layer == null || size.isEmpty) return;
+    final double pixelRatio =
+        ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    final int w = (size.width * pixelRatio).round();
+    final int h = (size.height * pixelRatio).round();
+    if (w <= 0 || h <= 0) return;
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    final Canvas c = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+    );
+    c.scale(pixelRatio);
+    c.saveLayer(Offset.zero & size, Paint());
+    layer.drawHistory(c, size, true);
+    c.restore();
+    final ui.Picture picture = recorder.endRecording();
+    final ui.Image img = picture.toImageSync(w, h);
+    picture.dispose();
+    img.toByteData(format: ui.ImageByteFormat.rawRgba).then((data) {
+      try {
+        img.dispose();
+      } catch (_) {}
+      if (data != null) onMask(RasterAlphaLock.alphaOf(data));
+    });
+  }
+
+  /// A very quick smudge/blur tap can finish before its alpha-lock mask is
+  /// ready. The mask then corrects the already-committed pixels, so refresh
+  /// the caches that copied them at commit time.
+  void _afterLateAlphaLockMask(
+    PaintContent content,
+    Uint8List? rgba,
+    int? w,
+    int? h,
+  ) {
+    if (identical(drawingContent, content)) return; // still drawing: fine
+    if (rgba != null && w != null && h != null) {
+      cachedRgbaData = Uint8List.fromList(rgba);
+      cachedRgbaWidth = w;
+      cachedRgbaHeight = h;
+    }
+    _invalidateRasterCache();
+    _refresh();
+    _refreshDeep();
+  }
+
   ui.Image? generateSnapshotSync([Size? customSize]) {
     final Size? size = customSize ?? drawConfig.value.size;
     if (size == null || size.isEmpty || size.width <= 0 || size.height <= 0)
@@ -2039,7 +2095,16 @@ class DrawingController extends ChangeNotifier {
       blur.onRepaint = () {
         _refresh();
       };
+      final bool blurLocked = activeLayer.value?.alphaLock ?? false;
+      blur.alphaLock = blurLocked ? RasterAlphaLock() : null;
       final Size? canvasSize = drawConfig.value.size;
+      if (canvasSize != null && blurLocked) {
+        _requestActiveLayerAlpha(canvasSize, (mask) {
+          blur.setAlphaLockMask(mask);
+          _afterLateAlphaLockMask(blur, blur.rgbaData, blur.rgbaWidth,
+              blur.rgbaHeight);
+        });
+      }
       if (canvasSize != null) {
         blur.canvasSize = canvasSize;
         final ui.Image? snapshot = generateSnapshotSync(canvasSize);
@@ -2073,7 +2138,16 @@ class DrawingController extends ChangeNotifier {
       smudge.onRepaint = () {
         _refresh();
       };
+      final bool smudgeLocked = activeLayer.value?.alphaLock ?? false;
+      smudge.alphaLock = smudgeLocked ? RasterAlphaLock() : null;
       final Size? canvasSize = drawConfig.value.size;
+      if (canvasSize != null && smudgeLocked) {
+        _requestActiveLayerAlpha(canvasSize, (mask) {
+          smudge.setAlphaLockMask(mask);
+          _afterLateAlphaLockMask(smudge, smudge.rgbaData, smudge.rgbaWidth,
+              smudge.rgbaHeight);
+        });
+      }
       if (canvasSize != null) {
         smudge.canvasSize = canvasSize;
         final ui.Image? snapshot = generateSnapshotSync(canvasSize);

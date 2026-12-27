@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../paint_extension/ex_offset.dart';
 import '../paint_extension/ex_paint.dart';
 import 'paint_content.dart';
+import '../helper/raster_alpha_lock.dart';
 
 /// Touch point record for blur gesture serialization
 class BlurPoint {
@@ -115,6 +116,28 @@ class BlurContent extends PaintContent {
   bool _isDecoding = false;
   bool _needsDecode = false;
 
+  /// Set by the controller when the active layer is alpha-locked: the
+  /// stroke may only recolour the layer's existing pixels.
+  RasterAlphaLock? alphaLock;
+
+  /// Supplies the active layer's own alpha (arrives asynchronously).
+  void setAlphaLockMask(Uint8List mask) {
+    final RasterAlphaLock? lock = alphaLock;
+    if (lock == null) return;
+    lock.mask = mask;
+    if (_pixels != null) {
+      lock.enforce(_pixels!);
+      _scheduleLiveImageDecode();
+    }
+  }
+
+  void _captureAlphaLockOriginal() {
+    final RasterAlphaLock? lock = alphaLock;
+    if (lock != null && lock.original == null && _pixels != null) {
+      lock.original = Uint32List.fromList(_pixels!);
+    }
+  }
+
   @override
   String get contentType => 'BlurContent';
 
@@ -140,6 +163,7 @@ class BlurContent extends PaintContent {
           _pixels = Uint32List.fromList(u32);
           _width = imageData.width;
           _height = imageData.height;
+          _captureAlphaLockOriginal();
           _processPendingSegments();
           _scheduleLiveImageDecode();
         }
@@ -158,6 +182,7 @@ class BlurContent extends PaintContent {
     _pixels = Uint32List.fromList(
       bd.buffer.asUint32List(bd.offsetInBytes, data.lengthInBytes ~/ 4),
     );
+    _captureAlphaLockOriginal();
     _processPendingSegments();
     _scheduleLiveImageDecode();
   }
@@ -170,6 +195,7 @@ class BlurContent extends PaintContent {
       canvasSize = size;
     }
     _pixels = Uint32List.fromList(data);
+    _captureAlphaLockOriginal();
     _processPendingSegments();
     _scheduleLiveImageDecode();
   }
@@ -504,6 +530,7 @@ class BlurContent extends PaintContent {
       return;
     }
 
+    alphaLock?.enforce(_pixels!);
     _isDecoding = true;
     _needsDecode = false;
 
@@ -549,6 +576,7 @@ class BlurContent extends PaintContent {
   Future<void> commitSnapshot() async {
     _processPendingSegments();
     if (_pixels == null || _width <= 0 || _height <= 0) return;
+    alphaLock?.enforce(_pixels!);
     final Completer<ui.Image> completer = Completer<ui.Image>();
     final Uint8List rgbaBytes = _pixels!.buffer.asUint8List();
 
