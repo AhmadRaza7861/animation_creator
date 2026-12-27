@@ -10,6 +10,7 @@ class ProjectCard extends StatelessWidget {
   final VoidCallback onRename;
   final VoidCallback onDuplicate;
   final VoidCallback onDelete;
+  final VoidCallback? onShare;
 
   const ProjectCard({
     super.key,
@@ -18,6 +19,7 @@ class ProjectCard extends StatelessWidget {
     required this.onRename,
     required this.onDuplicate,
     required this.onDelete,
+    this.onShare,
   });
 
   @override
@@ -248,6 +250,8 @@ class ProjectCard extends StatelessWidget {
                             onDuplicate();
                           } else if (action == 'rename') {
                             onRename();
+                          } else if (action == 'share') {
+                            onShare?.call();
                           } else if (action == 'delete') {
                             onDelete();
                           }
@@ -307,6 +311,25 @@ class ProjectCard extends StatelessWidget {
                               ],
                             ),
                           ),
+                          if (onShare != null)
+                            PopupMenuItem(
+                              value: 'share',
+                              height: 40,
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.ios_share_rounded, size: 18, color: Color(0xFF2C3038)),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    context.tr('shareProject'),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF2C3038),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           const PopupMenuDivider(height: 1),
                           PopupMenuItem(
                             value: 'delete',

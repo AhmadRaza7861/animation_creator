@@ -27,7 +27,7 @@ class MakeMovieScreen extends StatefulWidget {
   final List<DrawingController> canvases;
   final CanvasBackground globalBackground;
   final String initialMovieName;
-  final String initialFormat; // 'Mp4' or 'GIF'
+  final String initialFormat; // 'Mp4', 'GIF' or 'PNG'
   final int fps;
   final double? projectAspectRatio;
   final AudioProjectState? audioState;
@@ -49,7 +49,7 @@ class MakeMovieScreen extends StatefulWidget {
 
 class _MakeMovieScreenState extends State<MakeMovieScreen> {
   late TextEditingController _nameController;
-  late String _format; // 'MP4' or 'GIF'
+  late String _format; // 'MP4', 'GIF' or 'PNG'
   late OutputSizePreset _selectedPreset;
   bool _transparentBackground = false;
   bool _includeWatermark = true;
@@ -108,7 +108,7 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
     );
 
     final String initialUpper = widget.initialFormat.toUpperCase();
-    _format = (initialUpper == 'GIF') ? 'GIF' : 'MP4';
+    _format = (initialUpper == 'GIF' || initialUpper == 'PNG') ? initialUpper : 'MP4';
 
     _selectedPreset = _matchPresetForAspectRatio(widget.projectAspectRatio);
   }
@@ -447,6 +447,15 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
                               icon: Icons.gif_box_outlined,
                             ),
                           ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _buildFormatTab(
+                              label: context.tr('pngFrames'),
+                              subLabel: context.tr('pngFramesSub'),
+                              formatValue: 'PNG',
+                              icon: Icons.photo_library_outlined,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -632,7 +641,6 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
           color: isSelected ? Colors.white : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
@@ -646,9 +654,13 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
                 ]
               : [],
         ),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
         child: Column(
           children: [
-            Row(
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
@@ -667,12 +679,17 @@ class _MakeMovieScreenState extends State<MakeMovieScreen> {
                 ),
               ],
             ),
+            ),
             const SizedBox(height: 2),
-            Text(
-              subLabel,
-              style: TextStyle(
-                fontSize: 11,
-                color: isSelected ? ColorConstants.primary.withValues(alpha: 0.8) : ColorConstants.subTextColor,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                subLabel,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isSelected ? ColorConstants.primary.withValues(alpha: 0.8) : ColorConstants.subTextColor,
+                ),
               ),
             ),
           ],
