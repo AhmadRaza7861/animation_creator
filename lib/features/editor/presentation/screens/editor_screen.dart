@@ -10,6 +10,7 @@ import 'package:fluttertoast/fluttertoast.dart';
 import '../../../../package_code/paint_contents.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/ruler/ruler_config.dart';
+import '../../../../package_code/src/helper/board_view_math.dart';
 import 'brush_studio_screen.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -48,9 +49,15 @@ class EditorScreen extends ConsumerStatefulWidget {
 }
 
 class _EditorScreenState extends ConsumerState<EditorScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final TransformationController _transformationController =
       TransformationController();
+  // Smooth "reset view" (straightens, re-centres and re-fits the canvas).
+  late final AnimationController _resetViewAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  )..addListener(_onResetViewTick);
+  Matrix4? _resetViewFrom;
   bool _isRulerMenuExpanded = false;
   bool _isRulerBarCollapsed = false;
   bool _isBrushPanelCollapsed = false;
@@ -76,6 +83,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           .read(editorControllerProvider(widget.projectId))
           .saveProject(immediate: true, stampStickers: true);
     } catch (_) {}
+    _resetViewAnim.dispose();
     _transformationController.dispose();
     super.dispose();
   }
@@ -112,7 +120,22 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   void _resetBoard() {
-    _transformationController.value = Matrix4.identity();
+    if (_transformationController.value.isIdentity()) return;
+    _resetViewFrom = _transformationController.value.clone();
+    _resetViewAnim.forward(from: 0.0);
+  }
+
+  void _onResetViewTick() {
+    final Matrix4? from = _resetViewFrom;
+    if (from == null) return;
+    if (_resetViewAnim.isCompleted) {
+      _resetViewFrom = null;
+      _transformationController.value = Matrix4.identity();
+      return;
+    }
+    final double t = Curves.easeOutCubic.transform(_resetViewAnim.value);
+    _transformationController.value =
+        BoardViewMath.lerp(from, Matrix4.identity(), t);
   }
 
   void _openColorPicker(Color currentColor, EditorController controller) {
