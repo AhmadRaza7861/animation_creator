@@ -10,6 +10,7 @@ import '../../../../package_code/paint_contents.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/paint_contents/layer_data.dart';
 import '../../../../package_code/src/helper/layer_compositor.dart';
+import '../../../../package_code/src/helper/canvas_shift.dart';
 import '../../../../package_code/src/paint_contents/paint_content_decoder.dart';
 import '../../../../package_code/src/ruler/ruler_config.dart';
 import '../../../projects/data/project_repository.dart';
@@ -2000,6 +2001,51 @@ class EditorController extends ChangeNotifier {
     _thumbnailLru.clear();
     _canvasKeys = _canvases.map((c) => ObjectKey(c)).toList();
     notifyListeners();
+  }
+
+  /// Space the canvas is fitted into (set by the canvas area on layout).
+  Size? canvasViewportSize;
+
+  bool _isResizingCanvas = false;
+  bool get isResizingCanvas => _isResizingCanvas;
+
+  /// Changes the canvas aspect ratio of every frame, keeping drawings at
+  /// their size and centred (parts outside stay and return if it grows
+  /// again). Returns false when nothing changed.
+  Future<bool> resizeCanvas(double ratio) async {
+    if (_isDisposed || _isResizingCanvas) return false;
+    if (!ratio.isFinite || ratio < 0.05 || _canvases.isEmpty) return false;
+    if ((ratio - aspectRatio).abs() < 0.001) return false;
+    final Size? current = drawingController.drawConfig.value.size ??
+        drawingControllerSize;
+    if (current == null || current.isEmpty) return false;
+
+    _isResizingCanvas = true;
+    try {
+      if (_activeSticker != null) stampActiveSticker();
+      if (drawingController.hasPaintingContent) drawingController.cancelDraw();
+
+      final Size box = (canvasViewportSize != null && !canvasViewportSize!.isEmpty)
+          ? canvasViewportSize!
+          : current;
+      final Size target = CanvasShift.fit(box, ratio);
+      await CanvasShift.shiftFrames(
+        List<DrawingController>.of(_canvases),
+        target: target,
+        fallback: current,
+        isCancelled: () => _isDisposed,
+      );
+      if (_isDisposed) return false;
+      _hasCheckedLegacyScale = true;
+      _aspectRatio = ratio;
+      markDirty();
+      notifyListeners();
+      await flushToDisk();
+      invalidateThumbnail();
+      return true;
+    } finally {
+      _isResizingCanvas = false;
+    }
   }
 
   Size? get drawingControllerSize {
