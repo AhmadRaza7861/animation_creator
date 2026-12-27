@@ -660,6 +660,8 @@ const Map<String, String> trTranslations = {
   'palmRejectionSubtitle': 'Ekrana dayanan elinizi yok say',
   'stylusEraserTitle': 'Kalem silgisi',
   'stylusEraserSubtitle': 'Silgi ucu veya yan düğme siler',
+  'timeLapse': 'Hızlandırılmış',
+  'timeLapseSub': 'Her karenin çizilişini gösterir, sonra oynatır',
   'nameYourAnimation': 'Animasyonunuzu Adlandırın',
   'newProject': 'Yeni Proje',
   'noBrushSelected': 'Fırça seçilmedi',

@@ -660,6 +660,8 @@ const Map<String, String> jaTranslations = {
   'palmRejectionSubtitle': '画面に置いた手を無視します',
   'stylusEraserTitle': 'スタイラス消しゴム',
   'stylusEraserSubtitle': '消しゴム側やサイドボタンで消去',
+  'timeLapse': 'タイムラプス',
+  'timeLapseSub': '各コマを描く様子を見せてから再生します',
   'nameYourAnimation': 'アニメーションに名前をつける',
   'newProject': '新規プロジェクト',
   'noBrushSelected': 'ブラシが選択されていません',

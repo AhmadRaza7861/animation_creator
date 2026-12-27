@@ -660,6 +660,8 @@ const Map<String, String> viTranslations = {
   'palmRejectionSubtitle': 'Bỏ qua bàn tay đặt trên màn hình',
   'stylusEraserTitle': 'Tẩy của bút',
   'stylusEraserSubtitle': 'Đầu tẩy hoặc nút bên để xóa',
+  'timeLapse': 'Time-lapse',
+  'timeLapseSub': 'Hiển thị quá trình vẽ từng khung, rồi phát',
   'nameYourAnimation': 'Đặt tên cho hoạt hình',
   'newProject': 'Dự án mới',
   'noBrushSelected': 'Chưa chọn cọ vẽ',

@@ -660,6 +660,8 @@ const Map<String, String> ruTranslations = {
   'palmRejectionSubtitle': 'Не реагировать на ладонь, лежащую на экране',
   'stylusEraserTitle': 'Ластик стилуса',
   'stylusEraserSubtitle': 'Обратный конец или боковая кнопка стирают',
+  'timeLapse': 'Таймлапс',
+  'timeLapseSub': 'Показывает, как рисовался каждый кадр, затем анимацию',
   'nameYourAnimation': 'Назовите вашу анимацию',
   'newProject': 'Новый проект',
   'noBrushSelected': 'Кисть не выбрана',
