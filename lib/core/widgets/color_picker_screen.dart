@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import '../constants/app_colors.dart';
 import '../localization/app_localizations.dart';
+import '../services/color_swatch_store.dart';
 import 'primary_button.dart';
 import 'app_back_button.dart';
 
@@ -83,10 +84,20 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
         _updateFromOpacityText(_opacityController.text);
       }
     });
+
+    _swatches.addListener(_onSwatchesChanged);
+    _swatches.load();
+  }
+
+  final ColorSwatchStore _swatches = ColorSwatchStore.instance;
+
+  void _onSwatchesChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _swatches.removeListener(_onSwatchesChanged);
     _hexController.dispose();
     _opacityController.dispose();
     _hexFocusNode.dispose();
@@ -492,6 +503,9 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
               ),
               const SizedBox(height: 12),
 
+              // My Colors: user-saved swatches and recently applied colours.
+              _buildMyColors(curColor),
+
               // 4. Dynamic Tonal Palette Section
               Text(
                 context.tr('harmonicTonalPalette'),
@@ -605,12 +619,215 @@ class _ColorPickerScreenState extends State<ColorPickerScreen> {
           child: PrimaryButton(
             text: context.tr('applyColor'),
             onPressed: () {
+              _swatches.addRecent(rgbColor.withValues(alpha: _opacity));
               widget.onColorChanged(rgbColor, _opacity);
               Navigator.pop(context);
             },
           ),
         ),
       ),
+    );
+  }
+
+  Widget _sectionTitle(String text) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.bold,
+        color: ColorConstants.darkText,
+      ),
+    );
+  }
+
+  /// One swatch circle; colours with opacity show a checkerboard behind.
+  Widget _swatchCircle(
+    Color color, {
+    required bool selected,
+    required VoidCallback onTap,
+    VoidCallback? onLongPress,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected ? ColorConstants.primary : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        padding: const EdgeInsets.all(2),
+        child: ClipOval(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (color.a < 1.0)
+                const CustomPaint(painter: CheckeredPainter()),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color,
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _swatchGrid(List<Widget> children) {
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 7,
+      crossAxisSpacing: 8,
+      mainAxisSpacing: 8,
+      children: children,
+    );
+  }
+
+  Widget _addSwatchTile(Color current) {
+    final bool alreadySaved = _swatches.isSaved(current);
+    return Tooltip(
+      message: context.tr('saveColor'),
+      child: GestureDetector(
+        onTap: () {
+          if (_swatches.addSaved(current)) {
+            HapticFeedback.lightImpact();
+          } else {
+            HapticFeedback.selectionClick();
+          }
+        },
+        child: Container(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: ColorConstants.primary.withValues(alpha: 0.08),
+            border: Border.all(
+              color: ColorConstants.primary.withValues(alpha: 0.55),
+              width: 1.5,
+            ),
+          ),
+          child: Icon(
+            alreadySaved ? Icons.check_rounded : Icons.add_rounded,
+            size: 20,
+            color: ColorConstants.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmRemoveSwatch(Color color) async {
+    HapticFeedback.mediumImpact();
+    final bool? remove = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 22, 24, 8),
+        content: Row(
+          children: [
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: _swatchCircle(color, selected: false, onTap: () {}),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                ctx.tr('removeSavedColor'),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: ColorConstants.darkText,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(ctx.tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              ctx.tr('delete'),
+              style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (remove == true) _swatches.removeSaved(color);
+  }
+
+  Widget _buildMyColors(Color current) {
+    final List<Color> saved = _swatches.saved;
+    final List<Color> recent = _swatches.recent;
+    bool isCurrent(Color c) => ColorSwatchStore.sameColor(
+          c,
+          current.withValues(alpha: _opacity),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _sectionTitle(context.tr('myColors')),
+            const Spacer(),
+            if (saved.isNotEmpty)
+              Text(
+                context.tr('longPressToRemove'),
+                style: const TextStyle(fontSize: 11, color: ColorConstants.mediumText),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (saved.isEmpty)
+          Row(
+            children: [
+              SizedBox(width: 36, height: 36, child: _addSwatchTile(current)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  context.tr('saveColorHint'),
+                  style: const TextStyle(fontSize: 12, color: ColorConstants.mediumText),
+                ),
+              ),
+            ],
+          )
+        else
+          _swatchGrid([
+            _addSwatchTile(current),
+            for (final c in saved)
+              _swatchCircle(
+                c,
+                selected: isCurrent(c),
+                onTap: () => _setColor(c.withValues(alpha: 1.0), opacity: c.a),
+                onLongPress: () => _confirmRemoveSwatch(c),
+              ),
+          ]),
+        if (recent.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _sectionTitle(context.tr('recentColors')),
+          const SizedBox(height: 6),
+          _swatchGrid([
+            for (final c in recent)
+              _swatchCircle(
+                c,
+                selected: isCurrent(c),
+                onTap: () => _setColor(c.withValues(alpha: 1.0), opacity: c.a),
+              ),
+          ]),
+        ],
+        const SizedBox(height: 12),
+      ],
     );
   }
 
