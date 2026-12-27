@@ -450,6 +450,7 @@ class _LayerPanelState extends State<LayerPanel> {
                   child: Row(
                     children: [
                       Flexible(
+                        flex: 3,
                         child: Text(
                           getLocalizedLayerName(context, layer.name),
                           style: TextStyle(
@@ -462,7 +463,9 @@ class _LayerPanelState extends State<LayerPanel> {
                       ),
                       if (layer.blendMode != BlendMode.srcOver) ...[
                         const SizedBox(width: 6),
-                        Container(
+                        Flexible(
+                          flex: 2,
+                          child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                           decoration: BoxDecoration(
                             color: ColorConstants.primaryLight,
@@ -474,6 +477,8 @@ class _LayerPanelState extends State<LayerPanel> {
                           ),
                           child: Text(
                             getLocalizedBlendModeLabel(context, layer.blendMode),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 9,
                               fontFamily: 'Outfit',
@@ -481,6 +486,7 @@ class _LayerPanelState extends State<LayerPanel> {
                               color: ColorConstants.accent,
                             ),
                           ),
+                        ),
                         ),
                       ],
                     ],

@@ -144,6 +144,7 @@ class AutoBetweenPlan {
             opacityB: layerB.opacity,
             blendMode: layerA.blendMode,
             clipToBelow: layerA.clipToBelow,
+            alphaLock: layerA.alphaLock,
             interpolators: built.interpolators,
           ),
         );
@@ -163,6 +164,7 @@ class AutoBetweenPlan {
               opacityB: 0.0,
               blendMode: layerA.blendMode,
               clipToBelow: layerA.clipToBelow,
+              alphaLock: layerA.alphaLock,
               interpolators: interps,
             ),
           );
@@ -190,6 +192,7 @@ class AutoBetweenPlan {
             opacityB: layerB.opacity,
             blendMode: layerB.blendMode,
             clipToBelow: layerB.clipToBelow,
+            alphaLock: layerB.alphaLock,
             interpolators: interps,
           ),
         );
@@ -261,6 +264,7 @@ class AutoBetweenPlan {
           opacity: opacity,
           blendMode: lp.blendMode,
           clipToBelow: lp.clipToBelow,
+          alphaLock: lp.alphaLock,
           history: history,
           currentIndex: history.length,
           sessionStartIndex: history.length,
@@ -330,10 +334,12 @@ class _LayerTweenPlan {
   final double opacityB;
   final BlendMode blendMode;
   final bool clipToBelow;
+  final bool alphaLock;
   final List<_ItemInterpolator> interpolators;
 
   const _LayerTweenPlan({
     this.clipToBelow = false,
+    this.alphaLock = false,
     required this.name,
     required this.isVisible,
     required this.isLocked,
