@@ -23,6 +23,18 @@ import '../../../editor/presentation/screens/fps_screen.dart';
 import '../../../editor/presentation/screens/background_presets_screen.dart';
 import '../../../editor/presentation/screens/image_crop_screen.dart';
 
+/// Popped by [CreateProjectScreen] when the aspect ratio was changed while
+/// editing: the editor then moves (or, with [fit], scales) the drawings.
+class CanvasResizeRequest {
+  const CanvasResizeRequest(this.ratio, {this.fit = false});
+
+  /// New width / height.
+  final double ratio;
+
+  /// Scale drawings so the whole picture fits; false keeps their size.
+  final bool fit;
+}
+
 class CreateProjectScreen extends StatefulWidget {
   final ProjectRepository repository;
   final TemplateModel? template;
@@ -30,8 +42,8 @@ class CreateProjectScreen extends StatefulWidget {
   final String? projectId;
 
   /// Editing from inside the editor: the aspect ratio may change. The
-  /// screen then pops with the new ratio (a double) and the editor moves
-  /// the drawings; otherwise it pops with true.
+  /// screen then pops with a [CanvasResizeRequest] and the editor moves the
+  /// drawings; otherwise it pops with true.
   final bool allowCanvasResize;
 
   const CreateProjectScreen({
@@ -67,6 +79,9 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
 
   /// Ratio the project had when this screen opened (edit mode).
   double? _loadedRatio;
+
+  /// Resize mode picked when the ratio changes: fit instead of keep size.
+  bool _fitOnResize = false;
 
   bool get _ratioLocked => widget.projectId != null && !widget.allowCanvasResize;
 
@@ -286,7 +301,11 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
         );
         if (updated) {
           if (mounted) {
-            Navigator.pop(context, _changedRatio ?? true);
+            final double? ratio = _changedRatio;
+            Navigator.pop(
+              context,
+              ratio == null ? true : CanvasResizeRequest(ratio, fit: _fitOnResize),
+            );
           }
           return;
         }
@@ -506,6 +525,55 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
     }
   }
 
+  Widget _resizeModeOption({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        key: key,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? ColorConstants.primaryLight : const Color(0xFFF7F8FA),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected ? ColorConstants.primary : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 18,
+                color: selected ? ColorConstants.primary : ColorConstants.subTextColor,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? ColorConstants.primary : ColorConstants.text_color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isTablet = MediaQuery.of(context).size.shortestSide >= 600;
@@ -657,9 +725,33 @@ class _CreateProjectScreenState extends State<CreateProjectScreen> {
                 ),
               ),
               if (widget.projectId != null && widget.allowCanvasResize) ...[
+                if (_changedRatio != null) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      _resizeModeOption(
+                        key: const ValueKey('canvas_resize_keep'),
+                        icon: Icons.crop_free_rounded,
+                        label: context.tr('canvasResizeKeep'),
+                        selected: !_fitOnResize,
+                        onTap: () => setState(() => _fitOnResize = false),
+                      ),
+                      const SizedBox(width: 10),
+                      _resizeModeOption(
+                        key: const ValueKey('canvas_resize_fit'),
+                        icon: Icons.fit_screen_rounded,
+                        label: context.tr('canvasResizeFit'),
+                        selected: _fitOnResize,
+                        onTap: () => setState(() => _fitOnResize = true),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Text(
-                  context.tr('canvasResizeHint'),
+                  context.tr(_changedRatio != null && _fitOnResize
+                      ? 'canvasResizeFitHint'
+                      : 'canvasResizeHint'),
                   key: const ValueKey('canvas_resize_hint'),
                   style: const TextStyle(
                     fontSize: 12,

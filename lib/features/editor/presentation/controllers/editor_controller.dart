@@ -2009,10 +2009,11 @@ class EditorController extends ChangeNotifier {
   bool _isResizingCanvas = false;
   bool get isResizingCanvas => _isResizingCanvas;
 
-  /// Changes the canvas aspect ratio of every frame, keeping drawings at
-  /// their size and centred (parts outside stay and return if it grows
-  /// again). Returns false when nothing changed.
-  Future<bool> resizeCanvas(double ratio) async {
+  /// Changes the canvas aspect ratio of every frame. Drawings stay centred
+  /// and keep their size (parts outside stay and return if it grows again),
+  /// or with [fit] are scaled so the whole old canvas fits. Returns false
+  /// when nothing changed.
+  Future<bool> resizeCanvas(double ratio, {bool fit = false}) async {
     if (_isDisposed || _isResizingCanvas) return false;
     if (!ratio.isFinite || ratio < 0.05 || _canvases.isEmpty) return false;
     if ((ratio - aspectRatio).abs() < 0.001) return false;
@@ -2033,6 +2034,7 @@ class EditorController extends ChangeNotifier {
         List<DrawingController>.of(_canvases),
         target: target,
         fallback: current,
+        fitContent: fit,
         isCancelled: () => _isDisposed,
       );
       if (_isDisposed) return false;

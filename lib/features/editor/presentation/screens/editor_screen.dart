@@ -185,11 +185,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   /// Moves every frame onto the new canvas shape, with a progress dialog.
-  Future<void> _resizeCanvas(EditorController controller, double ratio) async {
+  Future<void> _resizeCanvas(
+      EditorController controller, CanvasResizeRequest request) async {
     AppDialogs.showProgressDialog(context, message: context.tr('resizingCanvas'));
     bool changed = false;
     try {
-      changed = await controller.resizeCanvas(ratio);
+      changed = await controller.resizeCanvas(request.ratio, fit: request.fit);
     } catch (e, st) {
       debugPrint('Canvas resize failed: $e\n$st');
     } finally {
@@ -293,9 +294,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                               ),
                             ),
                           );
-                          if (result == true || result is double) {
+                          if (result == true || result is CanvasResizeRequest) {
                             await currentController.loadProjectData();
-                            if (result is double && mounted) {
+                            if (result is CanvasResizeRequest && mounted) {
                               await _resizeCanvas(currentController, result);
                             }
                             currentController.invalidateThumbnail();
