@@ -508,7 +508,14 @@ class _DeepPainter extends CustomPainter {
       frameController.layers,
       skip: (layer) =>
           layer.name == 'Video Layer' || layer.id.startsWith('video_layer_'),
-      drawContent: (c, layer) => layer.drawHistory(c, size, true),
+      // Use the frame's cached raster (one image) instead of replaying every
+      // stroke. With Impeller this layer is re-rasterised on every frame
+      // while the user draws, so replaying a detailed neighbour frame made
+      // drawing lag (~17 fps vs ~41 fps on a Galaxy A10). drawLayerCached
+      // falls back to drawHistory when no cache exists yet (and bakes one)
+      // or when the layer has images still loading — same output either way.
+      drawContent: (c, layer) =>
+          frameController.drawLayerCached(c, size, layer, true),
     );
 
     canvas.restore();

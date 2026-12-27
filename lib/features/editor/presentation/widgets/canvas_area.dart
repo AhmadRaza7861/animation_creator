@@ -276,9 +276,12 @@ class CanvasArea extends ConsumerWidget {
                                   (activeSticker).offset = offset;
                                   (activeSticker).scale = scale;
                                   (activeSticker).rotation = rotation;
-                                  controller.updateSnapshot();
+                                  controller.updateActiveStickerLive();
                                 },
-                                onUpdateEnd: () => controller.recordActiveStickerState(),
+                                onUpdateEnd: () {
+                                  controller.updateSnapshot();
+                                  controller.recordActiveStickerState();
+                                },
                                 onDelete: () {
                                   controller.activeSticker = null;
                                   controller.updateSnapshot();
@@ -320,9 +323,12 @@ class CanvasArea extends ConsumerWidget {
                                   (activeSticker).offset = offset;
                                   (activeSticker).scale = scale;
                                   (activeSticker).rotation = rotation;
-                                  controller.updateSnapshot();
+                                  controller.updateActiveStickerLive();
                                 },
-                                onUpdateEnd: () => controller.recordActiveStickerState(),
+                                onUpdateEnd: () {
+                                  controller.updateSnapshot();
+                                  controller.recordActiveStickerState();
+                                },
                                 onDelete: () {
                                   controller.activeSticker = null;
                                   controller.updateSnapshot();
@@ -667,12 +673,12 @@ class _StickerMultiTouchRegionState extends State<_StickerMultiTouchRegion> {
         sticker.scale = (sticker.scale * scaleDelta).clamp(0.1, 10.0);
         sticker.rotation += rotDelta;
       }
-      widget.controller.updateSnapshot();
+      widget.controller.updateActiveStickerLive();
     } else if (sticker is ActiveTextSticker) {
       sticker.offset += panDelta;
       sticker.scale = (sticker.scale * scaleDelta).clamp(0.1, 10.0);
       sticker.rotation += rotDelta;
-      widget.controller.updateSnapshot();
+      widget.controller.updateActiveStickerLive();
     }
 
     _lastPointers = Map<int, Offset>.from(_activePointers);
@@ -685,6 +691,7 @@ class _StickerMultiTouchRegionState extends State<_StickerMultiTouchRegion> {
       _StickerMultiTouchRegion._lastMultiTouchAt = DateTime.now();
       if (_activePointers.length < 2) {
         _hadMultiTouch = false;
+        widget.controller.updateSnapshot();
         widget.controller.recordActiveStickerState();
       }
     }
