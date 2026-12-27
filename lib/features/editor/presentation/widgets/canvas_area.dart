@@ -53,6 +53,18 @@ class CanvasArea extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.watch(editorControllerProvider(projectId));
     final activeSticker = controller.activeSticker;
+    // Explain a fill tap that alpha lock ignored (it adds no pixels).
+    controller.drawingController.onAlphaLockFillBlocked = () {
+      if (!context.mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(context.tr('alphaLockFillHint')),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    };
 
     Widget buildBoard(Size canvasSize, Size viewportSize) {
       return GestureDetector(
@@ -103,6 +115,8 @@ class CanvasArea extends ConsumerWidget {
               onionLoop: controller.onionLoop,
               onionBefore: controller.onionBefore,
               onionAfter: controller.onionAfter,
+              onionOpacity: controller.onionOpacity,
+              onionSkip: controller.onionSkip,
               allControllers: controller.canvases,
               currentIndex: controller.currentIndex,
               onPointerDown: (e) {

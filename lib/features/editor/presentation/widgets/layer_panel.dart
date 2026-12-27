@@ -219,6 +219,7 @@ class _LayerPanelState extends State<LayerPanel> {
       isVisible: layer.isVisible,
       isLocked: layer.isLocked,
       isGuide: layer.isGuide,
+      alphaLock: layer.alphaLock,
       opacity: layer.opacity,
       blendMode: layer.blendMode,
       history: layer.history.map((e) => e.copy()).toList(),
@@ -244,6 +245,14 @@ class _LayerPanelState extends State<LayerPanel> {
 
   void _toggleLock(LayerData layer) {
     layer.isLocked = !layer.isLocked;
+    widget.controller.refresh();
+    setState(() {});
+  }
+
+  /// Alpha lock: new strokes only paint over pixels already on the layer.
+  /// Existing strokes are not changed when toggling.
+  void _toggleAlphaLock(LayerData layer) {
+    layer.alphaLock = !layer.alphaLock;
     widget.controller.refresh();
     setState(() {});
   }
@@ -454,6 +463,11 @@ class _LayerPanelState extends State<LayerPanel> {
                   ),
                 ),
               ),
+              if (layer.alphaLock)
+                const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: Icon(Icons.grid_on_rounded, size: 15, color: ColorConstants.accent),
+                ),
               if (layer.isLocked) const Icon(Icons.lock, size: 16, color: Colors.redAccent),
               const SizedBox(width: 4),
               ReorderableDragStartListener(
@@ -605,7 +619,15 @@ class _LayerPanelState extends State<LayerPanel> {
                 icon: layer.isLocked ? Icons.lock : Icons.lock_open,
                 label: context.tr('lock'),
                 color: layer.isLocked ? Colors.redAccent : Colors.black54,
+                active: layer.isLocked,
                 onTap: () => _toggleLock(layer),
+              ),
+              _buildActionButton(
+                icon: Icons.grid_on_rounded,
+                label: context.tr('alphaLock'),
+                color: layer.alphaLock ? ColorConstants.accent : Colors.black54,
+                active: layer.alphaLock,
+                onTap: () => _toggleAlphaLock(layer),
               ),
               _buildActionButton(
                 icon: Icons.copy,
@@ -631,16 +653,45 @@ class _LayerPanelState extends State<LayerPanel> {
     required String label,
     required Color color,
     required VoidCallback? onTap,
+    bool active = false,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(fontSize: 10, color: color)),
-        ],
+    // Expanded so the row fits the narrow panel with four actions; long
+    // translated labels scale down instead of overflowing or truncating.
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            decoration: BoxDecoration(
+              color: active ? color.withValues(alpha: 0.12) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 18, color: color),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: color,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
