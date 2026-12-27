@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import '../../../../core/utils/foreground_gate.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import '../../../../core/utils/app_path_provider.dart';
@@ -83,6 +84,13 @@ class MovieExportService {
 
       // 2. Render each canvas frame to PNG
       for (int i = 0; i < renderCount; i++) {
+        if (isCancelled != null && isCancelled()) {
+          throw Exception('Export cancelled');
+        }
+
+        // Don't queue a full-size GPU render while the app is in the
+        // background (ANR in Shell::OnPlatformViewDestroyed). Resumes on return.
+        await ForegroundGate.waitUntilForeground(isCancelled: isCancelled);
         if (isCancelled != null && isCancelled()) {
           throw Exception('Export cancelled');
         }
