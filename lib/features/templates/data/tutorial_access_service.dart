@@ -51,7 +51,13 @@ class TutorialAccessService extends ChangeNotifier {
 
   /// Locks apply on iOS only.
   bool get platformLocks =>
-      debugPlatformLocksOverride ?? (!kIsWeb && Platform.isIOS);
+      debugPlatformLocksOverride ??
+      (forceLocksForTesting || (!kIsWeb && Platform.isIOS));
+
+  /// Test builds only: `--dart-define=CLIPAX_FORCE_PRO_LOCKS=true` turns the
+  /// iOS locks on for an Android test device. Off in every normal build.
+  static const bool forceLocksForTesting =
+      bool.fromEnvironment('CLIPAX_FORCE_PRO_LOCKS');
 
   bool get isPro => _isPro;
 

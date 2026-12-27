@@ -42,6 +42,18 @@ class RemoteConfigService {
   /// splash (or after onboarding). Never for Pro or Russian users.
   static const String keyLaunchPaywallEnabled = 'launch_paywall_enabled';
 
+  /// iOS only, with `brush_studio_lock_enabled`: FlipaClip-style brush tiers
+  /// (everyday brushes free, some unlock with a rewarded ad, the rest Pro).
+  /// Set false to go back to "every brush needs Pro".
+  static const String keyBrushTiersEnabled = 'brush_tiers_enabled';
+
+  /// iOS only: free users get [keyFreeLayerLimit] layers per frame; more
+  /// need Pro or a rewarded ad (24 h). Never locked for Russian users.
+  static const String keyLayerLockEnabled = 'layer_lock_enabled';
+
+  /// Layers per frame a free user may have (default 3, like FlipaClip).
+  static const String keyFreeLayerLimit = 'free_layer_limit';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -60,6 +72,9 @@ class RemoteConfigService {
   bool? _testSelectToolLockEnabled;
   bool? _testBrushStudioLockEnabled;
   bool? _testLaunchPaywallEnabled;
+  bool? _testBrushTiersEnabled;
+  bool? _testLayerLockEnabled;
+  int? _testFreeLayerLimit;
 
   @visibleForTesting
   void setTestValues({
@@ -78,6 +93,9 @@ class RemoteConfigService {
     bool? selectToolLockEnabled,
     bool? brushStudioLockEnabled,
     bool? launchPaywallEnabled,
+    bool? brushTiersEnabled,
+    bool? layerLockEnabled,
+    int? freeLayerLimit,
   }) {
     _testIsShowAds = isShowAds;
     _testIsShowOpenAppAd = isShowOpenAppAd;
@@ -94,6 +112,9 @@ class RemoteConfigService {
     _testSelectToolLockEnabled = selectToolLockEnabled;
     _testBrushStudioLockEnabled = brushStudioLockEnabled;
     _testLaunchPaywallEnabled = launchPaywallEnabled;
+    _testBrushTiersEnabled = brushTiersEnabled;
+    _testLayerLockEnabled = layerLockEnabled;
+    _testFreeLayerLimit = freeLayerLimit;
   }
 
   @visibleForTesting
@@ -108,6 +129,9 @@ class RemoteConfigService {
     _testIsShowAdOnImport = null;
     _testIsShowAplyBrushAd = null;
     _testIsRussian = null;
+    _testBrushTiersEnabled = null;
+    _testLayerLockEnabled = null;
+    _testFreeLayerLimit = null;
     _testTutorialLockEnabled = null;
     _testAutoBetweenLockEnabled = null;
     _testSelectToolLockEnabled = null;
@@ -167,6 +191,9 @@ class RemoteConfigService {
           keySelectToolLockEnabled: true,
           keyBrushStudioLockEnabled: true,
           keyLaunchPaywallEnabled: true,
+          keyBrushTiersEnabled: true,
+          keyLayerLockEnabled: true,
+          keyFreeLayerLimit: 3,
         });
         _defaultsApplied = true;
       }
@@ -239,6 +266,30 @@ class RemoteConfigService {
     final rc = _rc;
     if (rc == null) return true;
     return rc.getBool(keyLaunchPaywallEnabled);
+  }
+
+  /// Brush tiers switch. Defaults to ON when Firebase is unavailable.
+  bool get isBrushTiersEnabled {
+    if (_testBrushTiersEnabled != null) return _testBrushTiersEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyBrushTiersEnabled);
+  }
+
+  /// iOS layer limit switch. Defaults to ON when Firebase is unavailable.
+  bool get isLayerLockEnabled {
+    if (_testLayerLockEnabled != null) return _testLayerLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyLayerLockEnabled);
+  }
+
+  /// Free layers per frame (at least 1; default 3).
+  int get freeLayerLimit {
+    if (_testFreeLayerLimit != null) return _testFreeLayerLimit!;
+    final rc = _rc;
+    final int v = rc == null ? 3 : rc.getInt(keyFreeLayerLimit);
+    return v < 1 ? 3 : v;
   }
 
   /// Controls whether ads are shown anywhere in the app.

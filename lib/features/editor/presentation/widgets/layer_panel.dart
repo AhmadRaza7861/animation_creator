@@ -6,6 +6,9 @@ import '../../../../package_code/src/helper/layer_compositor.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_assets.dart';
 import '../../../../core/localization/app_localizations.dart';
+import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/data/timed_unlock_service.dart';
+import '../../../premium/presentation/widgets/pro_unlock_sheet.dart';
 
 class BlendModeInfo {
   final BlendMode mode;
@@ -197,7 +200,30 @@ class _LayerPanelState extends State<LayerPanel> {
     setState(() {});
   }
 
-  void _addLayer() {
+  /// Free iOS users get a few layers per frame (FlipaClip-style); more need
+  /// Pro or a rewarded ad that unlocks extra layers for 24 h.
+  Future<bool> _canAddLayer() async {
+    final int count = widget.controller.layers.length;
+    if (!ProFeatureGate.isLayerLocked(count)) return true;
+    final int limit = ProFeatureGate.freeLayerLimit;
+    final bool ok = await ProUnlockSheet.show(
+      context,
+      ProUnlockSheet(
+        feature: 'layers',
+        analyticsParams: {'layer_count': count, 'flow': 'ad_sheet'},
+        title: context.tr('layerLockedTitle'),
+        subtitle: context.tr('layerLockedSubtitle', {'count': '$limit'}),
+        adLabel: context.tr('layerWatchAdUnlock'),
+        adNotFinishedMessage: context.tr('layerAdNotFinished'),
+        onAdReward: () =>
+            TimedUnlockService.instance.grant(TimedUnlock.extraLayers),
+      ),
+    );
+    return ok && mounted;
+  }
+
+  Future<void> _addLayer() async {
+    if (!await _canAddLayer()) return;
     final int nextIndex = widget.controller.layers.length + 1;
     final newLayer = LayerData(
       id: 'layer_${DateTime.now().millisecondsSinceEpoch}',
@@ -210,7 +236,8 @@ class _LayerPanelState extends State<LayerPanel> {
     setState(() {});
   }
 
-  void _duplicateLayer(LayerData layer) {
+  Future<void> _duplicateLayer(LayerData layer) async {
+    if (!await _canAddLayer()) return;
     int index = widget.controller.layers.indexOf(layer);
     if (index == -1) return;
 

@@ -10,7 +10,10 @@ import '../../../../package_code/src/drawing_bar/brush_presets.dart';
 import '../../../../package_code/src/drawing_bar/brush_preview_renderer.dart';
 import '../../../../package_code/src/paint_contents/brush_cache.dart';
 import 'brush_tip_studio_screen.dart';
+import '../../../premium/data/brush_access.dart';
 import '../../../premium/data/pro_feature_gate.dart';
+import '../../../premium/data/timed_unlock_service.dart';
+import '../../../premium/presentation/widgets/pro_unlock_sheet.dart';
 import '../../../premium/presentation/widgets/pro_paywall.dart';
 import '../../../../package_code/src/drawing_controller.dart';
 import '../../../../package_code/src/helper/ex_value_builder.dart';
@@ -213,15 +216,35 @@ class _BrushStudioScreenState extends State<BrushStudioScreen> {
     if (_isApplying) return;
     _isApplying = true;
     try {
-      // iOS free users (not Russian): Pro screen first; apply only if bought.
-      if (ProFeatureGate.isBrushStudioLocked) {
-        final bool unlocked = await ProPaywall.request(
-          context,
-          feature: 'brush_studio',
-          isLocked: () => ProFeatureGate.isBrushStudioLocked,
-        );
+      // iOS free users (not Russian), FlipaClip-style tiers: everyday
+      // brushes apply freely; "AD" brushes need Pro or one rewarded ad
+      // (unlocks all of them for 24 h); the rest need Pro.
+      final String? presetId = _selectedPreset?.id;
+      final BrushLock lock = ProFeatureGate.brushLock(presetId);
+      if (lock != BrushLock.none) {
+        final bool unlocked = lock == BrushLock.pro
+            ? await ProPaywall.request(
+                context,
+                feature: 'brush_studio',
+                isLocked: () =>
+                    ProFeatureGate.brushLock(presetId) != BrushLock.none,
+              )
+            : await ProUnlockSheet.show(
+                context,
+                ProUnlockSheet(
+                  feature: 'brush_ad',
+                  analyticsParams: {'brush_id': presetId ?? '', 'flow': 'ad_sheet'},
+                  title: context.tr('brushAdLockedTitle'),
+                  subject: _selectedPreset?.localizedName(context),
+                  subtitle: context.tr('brushAdLockedSubtitle'),
+                  adLabel: context.tr('brushWatchAdUnlock'),
+                  adNotFinishedMessage: context.tr('brushAdNotFinished'),
+                  onAdReward: () =>
+                      TimedUnlockService.instance.grant(TimedUnlock.adBrushes),
+                ),
+              );
         if (!unlocked || !mounted) {
-          if (mounted) setState(() {}); // refresh the lock icon
+          if (mounted) setState(() {}); // refresh the lock icons
           return;
         }
       }
@@ -765,9 +788,9 @@ class _BrushStudioScreenState extends State<BrushStudioScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             ),
             icon: Icon(
-              ProFeatureGate.isBrushStudioLocked
-                  ? Icons.lock_rounded
-                  : Icons.check_rounded,
+              ProFeatureGate.brushLock(_selectedPreset?.id) == BrushLock.none
+                  ? Icons.check_rounded
+                  : Icons.lock_rounded,
               size: 18,
             ),
             label: Text(
@@ -881,6 +904,7 @@ class _StudioShowcaseCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                BrushLockBadge(presetId: preset.id),
                 const SizedBox(width: 8),
                 // Selection Radio Pill
                 Container(
@@ -1057,6 +1081,12 @@ class _StudioBrushCard extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+
+            Positioned(
+              top: 8,
+              left: 8,
+              child: BrushLockBadge(presetId: preset.id, compact: true),
             ),
 
             // Selection Checkmark Badge
@@ -1332,6 +1362,54 @@ class _InteractiveScratchpadState extends State<_InteractiveScratchpad> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "AD" / Pro badge on a brush card (nothing for free or unlocked brushes).
+class BrushLockBadge extends StatelessWidget {
+  const BrushLockBadge({super.key, required this.presetId, this.compact = false});
+
+  final String presetId;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final BrushLock lock = ProFeatureGate.brushLock(presetId);
+    if (lock == BrushLock.none) return const SizedBox.shrink();
+    final bool ad = lock == BrushLock.ad;
+    return Container(
+      key: ValueKey('brush_badge_${lock.name}_$presetId'),
+      margin: compact ? EdgeInsets.zero : const EdgeInsets.only(left: 6),
+      padding: EdgeInsets.symmetric(horizontal: ad ? 6 : 5, vertical: 3),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: ad
+              ? const [Color(0xFFFF9318), Color(0xFFFF5E28)]
+              : const [Color(0xFFB04DFF), Color(0xFFFF4D8D)],
+        ),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            ad ? Icons.play_arrow_rounded : Icons.diamond_rounded,
+            size: 11,
+            color: Colors.white,
+          ),
+          const SizedBox(width: 2),
+          Text(
+            ad ? 'AD' : 'PRO',
+            style: const TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
       ),
     );
   }

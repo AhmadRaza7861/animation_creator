@@ -20,6 +20,7 @@ import 'core/services/runtime_font_service.dart';
 import 'features/premium/data/premium_cache_service.dart';
 import 'features/premium/presentation/providers/premium_provider.dart';
 import 'features/premium/data/store_region_service.dart';
+import 'features/premium/data/timed_unlock_service.dart';
 import 'core/services/stabilizer_prefs.dart';
 import 'core/services/stylus_prefs.dart';
 import 'features/projects/data/project_repository.dart';
@@ -64,6 +65,7 @@ void main() async {
   TutorialAccessService.instance.setPro(PremiumCacheService.cachedIsPro);
   unawaited(TutorialAccessService.instance.load());
   unawaited(StoreRegionService.instance.load());
+  unawaited(TimedUnlockService.instance.load());
   RuntimeFontService.instance.init();
   // Start fetching Remote Config but DON'T block launch on the network (this
   // used to hold a blank screen for up to 4s). The splash screen waits for

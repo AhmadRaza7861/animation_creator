@@ -49,7 +49,15 @@ class StoreRegionService {
 
   /// Check 1 (App Store country) OR check 2 (Remote Config `is_russian`).
   bool get isRussianUser =>
-      isRussianStore || RemoteConfigService.instance.isRussian;
+      forceRussianForTesting ||
+      isRussianStore ||
+      RemoteConfigService.instance.isRussian;
+
+  /// Test builds only: `--dart-define=CLIPAX_FORCE_RUSSIAN=true` treats this
+  /// device as a Russian user for the locked-content flow (ads unchanged).
+  /// Off in every normal build.
+  static const bool forceRussianForTesting =
+      bool.fromEnvironment('CLIPAX_FORCE_RUSSIAN');
 
   /// Loads the saved App Store country (no network). Safe to call many times.
   Future<void> load() => _loadFuture ??= _loadInternal();

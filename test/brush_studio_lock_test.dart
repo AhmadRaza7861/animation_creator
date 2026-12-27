@@ -6,6 +6,8 @@ import 'package:dummy/features/editor/presentation/screens/brush_tip_studio_scre
 import 'package:dummy/features/premium/data/premium_cache_service.dart';
 import 'package:dummy/features/premium/data/pro_feature_gate.dart';
 import 'package:dummy/features/premium/data/store_region_service.dart';
+import 'package:dummy/features/premium/data/timed_unlock_service.dart';
+import 'package:dummy/features/premium/presentation/widgets/pro_unlock_sheet.dart';
 import 'package:dummy/features/premium/presentation/screens/premium_screen.dart';
 import 'package:dummy/features/projects/data/project_repository.dart';
 import 'package:dummy/features/templates/data/tutorial_access_service.dart';
@@ -41,6 +43,8 @@ void main() {
   });
 
   setUp(() {
+    TimedUnlockService.instance.resetForTest();
+    TimedUnlockService.debugDirectoryOverride = Directory.systemTemp.createTempSync('unlocks');
     TutorialAccessService.debugPlatformLocksOverride = true; // act as iOS
     access.resetForTest();
     StoreRegionService.instance.resetForTest(); // country unknown
@@ -53,6 +57,8 @@ void main() {
   });
 
   tearDown(() {
+    TimedUnlockService.instance.resetForTest();
+    TimedUnlockService.debugDirectoryOverride = null;
     TutorialAccessService.debugPlatformLocksOverride = null;
     StoreRegionService.instance.resetForTest();
     PremiumCacheService.setMemoryCacheForTest(false);
@@ -130,10 +136,13 @@ void main() {
         ),
       );
 
-  Future<void> open(WidgetTester tester, String which) async {
+  Future<void> open(WidgetTester tester, String which, {String? brush = 'galaxy'}) async {
     tipResult = null;
+    TimedUnlockService.instance.resetForTest();
     drawing = DrawingController();
     editor = EditorController(repository: ProjectRepository());
+    // A Pro-tier brush is selected unless the test says otherwise.
+    drawing.activeBrushPresetId = brush;
     tester.view.devicePixelRatio = 3;
     tester.view.physicalSize = const Size(393 * 3, 852 * 3);
     addTearDown(tester.view.reset);
@@ -207,6 +216,58 @@ void main() {
       expect(find.byType(BrushStudioScreen), findsNothing); // applied + closed
       expect(editor.activeCategory, 'Brush');
       await finish(tester);
+    });
+
+    testWidgets('free brush (pencil): no lock, applies straight away', (tester) async {
+      await open(tester, 'studio', brush: 'pencil');
+      expect(applyShowsLock('Apply Brush'), isFalse);
+      await press(tester, 'Apply Brush');
+      expect(find.byType(PremiumScreen), findsNothing);
+      expect(find.byType(BrushStudioScreen), findsNothing);
+      expect(drawing.activeBrushPresetId, 'pencil');
+      await finish(tester);
+    });
+
+    testWidgets('AD brush: Pro / watch-ad sheet; the ad unlocks AD brushes', (tester) async {
+      await open(tester, 'studio', brush: 'spray');
+      expect(applyShowsLock('Apply Brush'), isTrue);
+      await press(tester, 'Apply Brush');
+      expect(find.byType(PremiumScreen), findsNothing);
+      expect(find.byType(ProUnlockSheet), findsOneWidget);
+
+      // Ads are off in tests: "Watch Ad" counts as unavailable, which never
+      // leaves the user stuck: it unlocks and applies.
+      await tester.tap(find.text('Watch Ad · Unlock for 24h'));
+      for (int i = 0; i < 10; i++) {
+        // Real time for the unlock to be saved to disk.
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      expect(TimedUnlockService.instance.isActive(TimedUnlock.adBrushes), isTrue);
+      expect(find.byType(BrushStudioScreen), findsNothing);
+      expect(drawing.activeBrushPresetId, 'spray');
+      await finish(tester);
+    });
+
+    testWidgets('brush badges: AD, PRO, none for free; none for Russian users', (tester) async {
+      Widget badges() => MaterialApp(
+            home: Row(children: const [
+              BrushLockBadge(presetId: 'spray'),
+              BrushLockBadge(presetId: 'galaxy'),
+              BrushLockBadge(presetId: 'pencil'),
+            ]),
+          );
+      await tester.pumpWidget(badges());
+      expect(find.byKey(const ValueKey('brush_badge_ad_spray')), findsOneWidget);
+      expect(find.byKey(const ValueKey('brush_badge_pro_galaxy')), findsOneWidget);
+      expect(find.text('AD'), findsOneWidget);
+      expect(find.text('PRO'), findsOneWidget);
+
+      StoreRegionService.instance.resetForTest(storeCountry: 'RUS');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(badges());
+      expect(find.text('AD'), findsNothing);
+      expect(find.text('PRO'), findsNothing);
     });
 
     testWidgets('Russian user: no lock, applies straight away', (tester) async {

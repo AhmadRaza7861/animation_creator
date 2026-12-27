@@ -1,6 +1,8 @@
 import '../../../core/services/remote_config_service.dart';
 import '../../templates/data/tutorial_access_service.dart';
+import 'brush_access.dart';
 import 'store_region_service.dart';
+import 'timed_unlock_service.dart';
 
 /// Which editor tools need Clipax Pro. Same rules as the tutorial lock:
 /// iOS only, never for Pro users, and each lock has a Remote Config switch.
@@ -35,5 +37,44 @@ class ProFeatureGate {
         !access.isPro &&
         !StoreRegionService.instance.isRussianUser &&
         RemoteConfigService.instance.isBrushStudioLockEnabled;
+  }
+
+  /// What a free user must do before applying brush [presetId] in Brush
+  /// Studio (FlipaClip-style tiers):
+  /// - everyday brushes: free;
+  /// - "AD" brushes: Pro, or one rewarded ad unlocks all of them for 24 h;
+  /// - the rest: Pro.
+  /// Never locked for Pro or Russian users, or off iOS. With Remote Config
+  /// `brush_tiers_enabled` false every brush needs Pro (the old rule).
+  static BrushLock brushLock(String? presetId) {
+    if (!isBrushStudioLocked) return BrushLock.none;
+    if (presetId == null) return BrushLock.none;
+    if (!RemoteConfigService.instance.isBrushTiersEnabled) return BrushLock.pro;
+    switch (BrushAccess.tierOf(presetId)) {
+      case BrushTier.free:
+        return BrushLock.none;
+      case BrushTier.ad:
+        return TimedUnlockService.instance.isActive(TimedUnlock.adBrushes)
+            ? BrushLock.none
+            : BrushLock.ad;
+      case BrushTier.pro:
+        return BrushLock.pro;
+    }
+  }
+
+  /// Free layers per frame.
+  static int get freeLayerLimit => RemoteConfigService.instance.freeLayerLimit;
+
+  /// Adding a layer when the frame already has [layerCount]: free iOS users
+  /// get [freeLayerLimit] layers; more need Pro or a rewarded ad (24 h).
+  /// Never locked for Pro or Russian users.
+  static bool isLayerLocked(int layerCount) {
+    final access = TutorialAccessService.instance;
+    return access.platformLocks &&
+        !access.isPro &&
+        !StoreRegionService.instance.isRussianUser &&
+        RemoteConfigService.instance.isLayerLockEnabled &&
+        layerCount >= freeLayerLimit &&
+        !TimedUnlockService.instance.isActive(TimedUnlock.extraLayers);
   }
 }
