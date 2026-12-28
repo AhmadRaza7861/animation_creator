@@ -25,6 +25,9 @@ class StylusPrefs {
   /// Stylus eraser end or side button erases for that stroke.
   static final ValueNotifier<bool> stylusEraser = ValueNotifier<bool>(true);
 
+  /// Two fingers rotate the canvas (zoom and pan always work).
+  static final ValueNotifier<bool> canvasRotation = ValueNotifier<bool>(true);
+
   static bool isStylus(PointerEvent e) =>
       e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus;
 
@@ -55,15 +58,22 @@ class StylusPrefs {
       if (data['stylusOnly'] is bool) stylusOnly.value = data['stylusOnly'] as bool;
       if (data['palmRejection'] is bool) palmRejection.value = data['palmRejection'] as bool;
       if (data['stylusEraser'] is bool) stylusEraser.value = data['stylusEraser'] as bool;
+      if (data['canvasRotation'] is bool) canvasRotation.value = data['canvasRotation'] as bool;
     } catch (e) {
       debugPrint('StylusPrefs.load failed: $e');
     }
   }
 
-  static Future<void> set({bool? stylusOnly, bool? palmRejection, bool? stylusEraser}) async {
+  static Future<void> set({
+    bool? stylusOnly,
+    bool? palmRejection,
+    bool? stylusEraser,
+    bool? canvasRotation,
+  }) async {
     if (stylusOnly != null) StylusPrefs.stylusOnly.value = stylusOnly;
     if (palmRejection != null) StylusPrefs.palmRejection.value = palmRejection;
     if (stylusEraser != null) StylusPrefs.stylusEraser.value = stylusEraser;
+    if (canvasRotation != null) StylusPrefs.canvasRotation.value = canvasRotation;
     try {
       final File f = await _file();
       await f.writeAsString(
@@ -71,6 +81,7 @@ class StylusPrefs {
           'stylusOnly': StylusPrefs.stylusOnly.value,
           'palmRejection': StylusPrefs.palmRejection.value,
           'stylusEraser': StylusPrefs.stylusEraser.value,
+          'canvasRotation': StylusPrefs.canvasRotation.value,
         }),
         flush: true,
       );
@@ -84,5 +95,6 @@ class StylusPrefs {
     stylusOnly.value = false;
     palmRejection.value = true;
     stylusEraser.value = true;
+    canvasRotation.value = true;
   }
 }

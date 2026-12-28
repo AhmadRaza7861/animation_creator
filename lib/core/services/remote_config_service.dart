@@ -57,6 +57,9 @@ class RemoteConfigService {
   /// iOS only: diamond Pro button in the editor top bar (like FlipaClip).
   static const String keyEditorProButtonEnabled = 'editor_pro_button_enabled';
 
+  /// "What's new" pages after an update (all platforms).
+  static const String keyWhatsNewEnabled = 'whats_new_enabled';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -79,6 +82,7 @@ class RemoteConfigService {
   bool? _testLayerLockEnabled;
   int? _testFreeLayerLimit;
   bool? _testEditorProButtonEnabled;
+  bool? _testWhatsNewEnabled;
 
   @visibleForTesting
   void setTestValues({
@@ -101,6 +105,7 @@ class RemoteConfigService {
     bool? layerLockEnabled,
     int? freeLayerLimit,
     bool? editorProButtonEnabled,
+    bool? whatsNewEnabled,
   }) {
     _testIsShowAds = isShowAds;
     _testIsShowOpenAppAd = isShowOpenAppAd;
@@ -121,6 +126,7 @@ class RemoteConfigService {
     _testLayerLockEnabled = layerLockEnabled;
     _testFreeLayerLimit = freeLayerLimit;
     _testEditorProButtonEnabled = editorProButtonEnabled;
+    _testWhatsNewEnabled = whatsNewEnabled;
   }
 
   @visibleForTesting
@@ -139,6 +145,7 @@ class RemoteConfigService {
     _testLayerLockEnabled = null;
     _testFreeLayerLimit = null;
     _testEditorProButtonEnabled = null;
+    _testWhatsNewEnabled = null;
     _testTutorialLockEnabled = null;
     _testAutoBetweenLockEnabled = null;
     _testSelectToolLockEnabled = null;
@@ -202,6 +209,7 @@ class RemoteConfigService {
           keyLayerLockEnabled: true,
           keyFreeLayerLimit: 3,
           keyEditorProButtonEnabled: true,
+          keyWhatsNewEnabled: true,
         });
         _defaultsApplied = true;
       }
@@ -282,6 +290,14 @@ class RemoteConfigService {
     final rc = _rc;
     if (rc == null) return true;
     return rc.getBool(keyBrushTiersEnabled);
+  }
+
+  /// "What's new" switch. Defaults to ON.
+  bool get isWhatsNewEnabled {
+    if (_testWhatsNewEnabled != null) return _testWhatsNewEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyWhatsNewEnabled);
   }
 
   /// Editor diamond Pro button switch. Defaults to ON.

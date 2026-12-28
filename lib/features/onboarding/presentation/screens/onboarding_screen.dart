@@ -7,6 +7,7 @@ import '../../../projects/presentation/screens/projects_screen.dart';
 import '../../../../core/services/analytics_service.dart';
 import '../../data/onboarding_service.dart';
 import '../widgets/onboarding_visual_card.dart';
+import '../../../whats_new/data/whats_new_service.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final ProjectRepository repository;
@@ -84,6 +85,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     await OnboardingService.markOnboardingCompleted();
+    // New users have nothing "new" to catch up on.
+    await WhatsNewService.markSeen();
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:dummy/core/services/stylus_prefs.dart';
 import 'package:dummy/package_code/paint_contents.dart';
 import 'package:dummy/package_code/src/drawing_board.dart';
@@ -160,5 +162,42 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
     final double scale = view.value.getMaxScaleOnAxis();
     expect(scale, greaterThan(1.5));
+  });
+
+  /// Turns two fingers ~40 degrees around (200, 200) and spreads them a bit.
+  Future<void> twoFingerTwist(WidgetTester t) async {
+    final TestGesture a = await t.createGesture(pointer: 1);
+    final TestGesture b = await t.createGesture(pointer: 2);
+    const Offset c = Offset(200, 200);
+    await a.down(c + const Offset(-60, 0));
+    await b.down(c + const Offset(60, 0));
+    await t.pump();
+    for (int i = 1; i <= 10; i++) {
+      final double ang = 0.07 * i; // 0.7 rad total
+      final double r = 60 + 3.0 * i;
+      final Offset d = Offset(r * math.cos(ang), r * math.sin(ang));
+      await a.moveTo(c - d);
+      await b.moveTo(c + d);
+      await t.pump(const Duration(milliseconds: 8));
+    }
+    await a.up();
+    await b.up();
+    await t.pump(const Duration(milliseconds: 600));
+  }
+
+  double angleOf() => math.atan2(view.value.storage[1], view.value.storage[0]);
+
+  testWidgets('canvas rotation on (default): two fingers rotate the canvas', (t) async {
+    await pumpBoard(t);
+    await twoFingerTwist(t);
+    expect(angleOf().abs(), greaterThan(0.3));
+  });
+
+  testWidgets('canvas rotation off: no rotation, zoom still works', (t) async {
+    StylusPrefs.canvasRotation.value = false;
+    await pumpBoard(t);
+    await twoFingerTwist(t);
+    expect(angleOf().abs(), lessThan(1e-6));
+    expect(view.value.getMaxScaleOnAxis(), greaterThan(1.2));
   });
 }

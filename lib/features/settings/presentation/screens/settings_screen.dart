@@ -163,6 +163,16 @@ class SettingsScreen extends ConsumerWidget {
                 notifier: StylusPrefs.stylusEraser,
                 onChanged: (v) => StylusPrefs.set(stylusEraser: v),
               ),
+              _buildDivider(),
+              _buildSwitchTile(
+                key: const ValueKey('canvas_rotation_switch'),
+                icon: Icons.screen_rotation_alt_rounded,
+                iconColor: const Color(0xFF6366F1),
+                title: context.tr('canvasRotationTitle'),
+                subtitle: context.tr('canvasRotationSubtitle'),
+                notifier: StylusPrefs.canvasRotation,
+                onChanged: (v) => StylusPrefs.set(canvasRotation: v),
+              ),
             ]),
             const SizedBox(height: 24),
 

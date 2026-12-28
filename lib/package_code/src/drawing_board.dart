@@ -487,7 +487,7 @@ class _DrawingBoardState extends State<DrawingBoard>
     }
 
     double rotDelta = 0.0;
-    if (widget.boardRotateEnabled) {
+    if (widget.boardRotateEnabled && StylusPrefs.canvasRotation.value) {
       final double angleCurr = math.atan2(p2Curr.dy - p1Curr.dy, p2Curr.dx - p1Curr.dx);
       final double anglePrev = math.atan2(p2Prev.dy - p1Prev.dy, p2Prev.dx - p1Prev.dx);
       rotDelta = angleCurr - anglePrev;

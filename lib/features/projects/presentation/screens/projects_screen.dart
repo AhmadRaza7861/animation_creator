@@ -37,6 +37,7 @@ import '../../../premium/presentation/providers/premium_provider.dart';
 import '../../../premium/presentation/screens/premium_screen.dart';
 import '../../../premium/presentation/widgets/animated_pro_button.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
+import '../../../whats_new/presentation/whats_new_screen.dart';
 
 class ProjectsScreen extends ConsumerStatefulWidget {
   final ProjectRepository repository;
@@ -84,8 +85,11 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen>
     });
     TutorialAccessService.instance.addListener(_onTutorialAccessChanged);
     if (widget.showLaunchPaywall) {
-      Future<void>.delayed(LaunchPaywall.openDelay, () {
-        if (mounted) LaunchPaywall.maybeShow(context);
+      Future<void>.delayed(LaunchPaywall.openDelay, () async {
+        if (!mounted) return;
+        await LaunchPaywall.maybeShow(context);
+        // After the paywall (like FlipaClip): what's new since the update.
+        if (mounted) await WhatsNewScreen.maybeShow(context);
       });
     }
   }
