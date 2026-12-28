@@ -72,6 +72,29 @@ class ProFeatureGate {
         RemoteConfigService.instance.isEditorProButtonEnabled;
   }
 
+  /// Onion skin settings (FlipaClip-style): the on/off toggle is free, every
+  /// other onion control (colour, loop, frames before/after, opacity, skip)
+  /// opens the Pro screen for free iOS users. Never locked for Pro or
+  /// Russian users.
+  static bool get isOnionSettingsLocked {
+    final access = TutorialAccessService.instance;
+    return access.platformLocks &&
+        !access.isPro &&
+        !StoreRegionService.instance.isRussianUser &&
+        RemoteConfigService.instance.isOnionLockEnabled;
+  }
+
+  /// Grid settings (FlipaClip-style): the on/off toggle is free; line
+  /// opacity and spacing open the Pro screen for free iOS users. Never
+  /// locked for Pro or Russian users.
+  static bool get isGridSettingsLocked {
+    final access = TutorialAccessService.instance;
+    return access.platformLocks &&
+        !access.isPro &&
+        !StoreRegionService.instance.isRussianUser &&
+        RemoteConfigService.instance.isGridLockEnabled;
+  }
+
   /// Free layers per frame.
   static int get freeLayerLimit => RemoteConfigService.instance.freeLayerLimit;
 

@@ -28,6 +28,7 @@ import '../../services/global_clipboard.dart';
 import '../../services/auto_between_service.dart';
 import '../widgets/fast_scroll_counter_overlay.dart';
 import '../widgets/layer_panel.dart';
+import '../../../premium/data/pro_feature_gate.dart';
 
 class CanvasBackground {
   final Color color;
@@ -607,17 +608,28 @@ class EditorController extends ChangeNotifier {
   }
 
   bool get isOnionEnabled => _isOnionEnabled;
-  bool get onionColorMode => _onionColorMode;
-  bool get onionLoop => _onionLoop;
-  int get onionBefore => _onionBefore;
-  int get onionAfter => _onionAfter;
-  double get onionOpacity => _onionOpacity;
-  int get onionSkip => _onionSkip;
+  // Onion settings other than on/off are Pro (FlipaClip-style). While
+  // locked the canvas and the sheet use the free defaults; the saved values
+  // are kept, so they come back once the user has Pro.
+  bool get _onionLocked => ProFeatureGate.isOnionSettingsLocked;
+  bool get onionColorMode => _onionLocked ? false : _onionColorMode;
+  bool get onionLoop => _onionLocked ? false : _onionLoop;
+  int get onionBefore => _onionLocked ? 1 : _onionBefore;
+  int get onionAfter => _onionLocked ? 0 : _onionAfter;
+  double get onionOpacity => _onionLocked ? 0.4 : _onionOpacity;
+  int get onionSkip => _onionLocked ? 0 : _onionSkip;
+
+  /// Redraws after the Pro status changed (e.g. bought on the Pro screen).
+  void refreshProAccess() => notifyListeners();
 
   bool get isGridEnabled => _isGridEnabled;
-  double get gridOpacity => _gridOpacity;
-  double get gridVerticalSpacing => _gridVerticalSpacing;
-  double get gridHorizontalSpacing => _gridHorizontalSpacing;
+  // Grid opacity/spacing are Pro (FlipaClip-style); free defaults while
+  // locked, saved values kept.
+  bool get _gridLocked => ProFeatureGate.isGridSettingsLocked;
+  double get gridOpacity => _gridLocked ? 0.25 : _gridOpacity;
+  double get gridVerticalSpacing => _gridLocked ? 80.0 : _gridVerticalSpacing;
+  double get gridHorizontalSpacing =>
+      _gridLocked ? 80.0 : _gridHorizontalSpacing;
 
   bool get isTextToolSelected => _isTextToolSelected;
   String get currentSubMenu => _currentSubMenu;

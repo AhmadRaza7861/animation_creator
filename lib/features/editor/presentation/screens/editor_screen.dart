@@ -39,6 +39,8 @@ import '../../../projects/presentation/screens/create_project_screen.dart';
 import '../../../../services/addHelper/ad_maniget.dart';
 import '../../../settings/presentation/dialogs/contact_us_dialog.dart';
 import '../../../premium/presentation/widgets/editor_pro_button.dart';
+import '../../../premium/presentation/widgets/pro_paywall.dart';
+import '../../../premium/data/pro_feature_gate.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
   final String? projectId;
@@ -656,6 +658,66 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
   }
 
+  bool _viewPaywallOpen = false;
+
+  /// Locked onion / grid setting touched: open the Pro screen once
+  /// (FlipaClip style, no ad option). The value stays at the free default.
+  Future<void> _requestViewPro(
+    BuildContext context,
+    EditorController ctrl, {
+    required String feature,
+    required bool Function() isLocked,
+  }) async {
+    if (_viewPaywallOpen) return;
+    _viewPaywallOpen = true;
+    try {
+      await ProPaywall.request(context, feature: feature, isLocked: isLocked);
+    } finally {
+      _viewPaywallOpen = false;
+    }
+    ctrl.refreshProAccess();
+  }
+
+  Future<void> _requestOnionPro(BuildContext context, EditorController ctrl) =>
+      _requestViewPro(
+        context,
+        ctrl,
+        feature: 'onion_settings',
+        isLocked: () => ProFeatureGate.isOnionSettingsLocked,
+      );
+
+  Future<void> _requestGridPro(BuildContext context, EditorController ctrl) =>
+      _requestViewPro(
+        context,
+        ctrl,
+        feature: 'grid_settings',
+        isLocked: () => ProFeatureGate.isGridSettingsLocked,
+      );
+
+  Widget _proLabel(String text, bool proLocked) {
+    final label = Text(
+      text,
+      style: const TextStyle(
+        fontWeight: FontWeight.w600,
+        color: ColorConstants.darkText,
+      ),
+    );
+    if (!proLocked) return label;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        label,
+        const SizedBox(width: 6),
+        const Icon(
+          Icons.diamond,
+          key: ValueKey('pro_setting_badge'),
+          size: 14,
+          color: Color(0xFFB46CFF),
+        ),
+      ],
+    );
+  }
+
   void _showOnionSettingsSheet(
     BuildContext context,
     EditorController controller,
@@ -670,6 +732,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         return Consumer(
           builder: (context, ref, child) {
             final ctrl = ref.watch(editorControllerProvider(widget.projectId));
+            final bool proLocked = ProFeatureGate.isOnionSettingsLocked;
             final List<Widget> previewCircles = [];
 
             for (int i = ctrl.onionBefore; i >= 1; i--) {
@@ -822,16 +885,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   const SizedBox(height: 24),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      context.tr('color'),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: ColorConstants.darkText,
-                      ),
-                    ),
+                    title: _proLabel(context.tr('color'), proLocked),
                     trailing: CustomSwitch(
                       value: ctrl.onionColorMode,
-                      onChanged: ctrl.isOnionEnabled
+                      onChanged: proLocked
+                          ? (_) => _requestOnionPro(context, ctrl)
+                          : ctrl.isOnionEnabled
                           ? (val) {
                               ctrl.updateOnion(colorMode: val);
                             }
@@ -840,16 +899,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   ),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      context.tr('loop'),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: ColorConstants.darkText,
-                      ),
-                    ),
+                    title: _proLabel(context.tr('loop'), proLocked),
                     trailing: CustomSwitch(
                       value: ctrl.onionLoop,
-                      onChanged: ctrl.isOnionEnabled
+                      onChanged: proLocked
+                          ? (_) => _requestOnionPro(context, ctrl)
+                          : ctrl.isOnionEnabled
                           ? (val) {
                               ctrl.updateOnion(loop: val);
                             }
@@ -865,13 +920,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              context.tr('framesBefore'),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel(context.tr('framesBefore'), proLocked),
                             Row(
                               children: [
                                 Text(
@@ -896,7 +945,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           max: 5,
                           divisions: 5,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isOnionEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestOnionPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isOnionEnabled
                               ? (val) {
                                   ctrl.updateOnion(before: val.round());
                                 }
@@ -913,13 +967,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              context.tr('framesAfter'),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel(context.tr('framesAfter'), proLocked),
                             Row(
                               children: [
                                 Text(
@@ -944,7 +992,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           max: 5,
                           divisions: 5,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isOnionEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestOnionPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isOnionEnabled
                               ? (val) {
                                   ctrl.updateOnion(after: val.round());
                                 }
@@ -961,13 +1014,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              context.tr('opacity'),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel(context.tr('opacity'), proLocked),
                             Text(
                               '${(ctrl.onionOpacity * 100).round()}%',
                               style: const TextStyle(
@@ -982,7 +1029,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           min: 0.05,
                           max: 0.9,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isOnionEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestOnionPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isOnionEnabled
                               ? (val) {
                                   ctrl.updateOnion(opacity: val);
                                 }
@@ -999,13 +1051,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              context.tr('onionSkipFrames'),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel(context.tr('onionSkipFrames'), proLocked),
                             Text(
                               '${ctrl.onionSkip}',
                               style: const TextStyle(
@@ -1021,7 +1067,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           max: 3,
                           divisions: 3,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isOnionEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestOnionPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isOnionEnabled
                               ? (val) {
                                   ctrl.updateOnion(skip: val.round());
                                 }
@@ -1054,6 +1105,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         return Consumer(
           builder: (context, ref, child) {
             final ctrl = ref.watch(editorControllerProvider(widget.projectId));
+            final bool proLocked = ProFeatureGate.isGridSettingsLocked;
             return Container(
               padding: const EdgeInsets.all(24),
               child: Column(
@@ -1123,13 +1175,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              context.tr('opacity'),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel(context.tr('opacity'), proLocked),
                             Text(
                               '${(ctrl.gridOpacity * 100).round()}%',
                               style: const TextStyle(
@@ -1144,7 +1190,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           min: 0.05,
                           max: 1.0,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isGridEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestGridPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isGridEnabled
                               ? (val) {
                                   ctrl.updateGrid(opacity: val);
                                 }
@@ -1161,13 +1212,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'Vertical line spacing',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel('Vertical line spacing', proLocked),
                             Text(
                               '${ctrl.gridVerticalSpacing.round()}px',
                               style: const TextStyle(
@@ -1182,7 +1227,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           min: 20.0,
                           max: 200.0,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isGridEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestGridPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isGridEnabled
                               ? (val) {
                                   ctrl.updateGrid(vertical: val);
                                 }
@@ -1199,13 +1249,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'Horizontal line spacing',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: ColorConstants.darkText,
-                              ),
-                            ),
+                            _proLabel('Horizontal line spacing', proLocked),
                             Text(
                               '${ctrl.gridHorizontalSpacing.round()}px',
                               style: const TextStyle(
@@ -1220,7 +1264,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                           min: 20.0,
                           max: 200.0,
                           activeColor: ColorConstants.accent,
-                          onChanged: ctrl.isGridEnabled
+                          onChangeStart: proLocked
+                              ? (_) => _requestGridPro(context, ctrl)
+                              : null,
+                          onChanged: proLocked
+                              ? (_) {}
+                              : ctrl.isGridEnabled
                               ? (val) {
                                   ctrl.updateGrid(horizontal: val);
                                 }

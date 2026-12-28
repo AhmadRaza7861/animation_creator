@@ -60,6 +60,15 @@ class RemoteConfigService {
   /// "What's new" pages after an update (all platforms).
   static const String keyWhatsNewEnabled = 'whats_new_enabled';
 
+  /// iOS only: onion skin settings (colour, loop, frames before/after,
+  /// opacity, skip) need Pro, like FlipaClip. The on/off toggle stays free.
+  /// Never locked for Russian users.
+  static const String keyOnionLockEnabled = 'onion_lock_enabled';
+
+  /// iOS only: grid settings (line opacity, spacing) need Pro, like
+  /// FlipaClip. The on/off toggle stays free. Never locked for Russian users.
+  static const String keyGridLockEnabled = 'grid_lock_enabled';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -82,6 +91,8 @@ class RemoteConfigService {
   bool? _testLayerLockEnabled;
   int? _testFreeLayerLimit;
   bool? _testEditorProButtonEnabled;
+  bool? _testOnionLockEnabled;
+  bool? _testGridLockEnabled;
   bool? _testWhatsNewEnabled;
 
   @visibleForTesting
@@ -105,6 +116,8 @@ class RemoteConfigService {
     bool? layerLockEnabled,
     int? freeLayerLimit,
     bool? editorProButtonEnabled,
+    bool? onionLockEnabled,
+    bool? gridLockEnabled,
     bool? whatsNewEnabled,
   }) {
     _testIsShowAds = isShowAds;
@@ -126,6 +139,8 @@ class RemoteConfigService {
     _testLayerLockEnabled = layerLockEnabled;
     _testFreeLayerLimit = freeLayerLimit;
     _testEditorProButtonEnabled = editorProButtonEnabled;
+    _testOnionLockEnabled = onionLockEnabled;
+    _testGridLockEnabled = gridLockEnabled;
     _testWhatsNewEnabled = whatsNewEnabled;
   }
 
@@ -145,6 +160,8 @@ class RemoteConfigService {
     _testLayerLockEnabled = null;
     _testFreeLayerLimit = null;
     _testEditorProButtonEnabled = null;
+    _testOnionLockEnabled = null;
+    _testGridLockEnabled = null;
     _testWhatsNewEnabled = null;
     _testTutorialLockEnabled = null;
     _testAutoBetweenLockEnabled = null;
@@ -210,6 +227,8 @@ class RemoteConfigService {
           keyFreeLayerLimit: 3,
           keyEditorProButtonEnabled: true,
           keyWhatsNewEnabled: true,
+          keyOnionLockEnabled: true,
+          keyGridLockEnabled: true,
         });
         _defaultsApplied = true;
       }
@@ -308,6 +327,22 @@ class RemoteConfigService {
     final rc = _rc;
     if (rc == null) return true;
     return rc.getBool(keyEditorProButtonEnabled);
+  }
+
+  /// iOS onion settings lock switch. Defaults to ON.
+  bool get isOnionLockEnabled {
+    if (_testOnionLockEnabled != null) return _testOnionLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyOnionLockEnabled);
+  }
+
+  /// iOS grid settings lock switch. Defaults to ON.
+  bool get isGridLockEnabled {
+    if (_testGridLockEnabled != null) return _testGridLockEnabled!;
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyGridLockEnabled);
   }
 
   /// iOS layer limit switch. Defaults to ON when Firebase is unavailable.
