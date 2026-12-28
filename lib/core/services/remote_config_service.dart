@@ -54,6 +54,9 @@ class RemoteConfigService {
   /// Layers per frame a free user may have (default 3, like FlipaClip).
   static const String keyFreeLayerLimit = 'free_layer_limit';
 
+  /// iOS only: diamond Pro button in the editor top bar (like FlipaClip).
+  static const String keyEditorProButtonEnabled = 'editor_pro_button_enabled';
+
   FirebaseRemoteConfig? _remoteConfig;
   Future<void>? _initFuture;
   bool _defaultsApplied = false;
@@ -75,6 +78,7 @@ class RemoteConfigService {
   bool? _testBrushTiersEnabled;
   bool? _testLayerLockEnabled;
   int? _testFreeLayerLimit;
+  bool? _testEditorProButtonEnabled;
 
   @visibleForTesting
   void setTestValues({
@@ -96,6 +100,7 @@ class RemoteConfigService {
     bool? brushTiersEnabled,
     bool? layerLockEnabled,
     int? freeLayerLimit,
+    bool? editorProButtonEnabled,
   }) {
     _testIsShowAds = isShowAds;
     _testIsShowOpenAppAd = isShowOpenAppAd;
@@ -115,6 +120,7 @@ class RemoteConfigService {
     _testBrushTiersEnabled = brushTiersEnabled;
     _testLayerLockEnabled = layerLockEnabled;
     _testFreeLayerLimit = freeLayerLimit;
+    _testEditorProButtonEnabled = editorProButtonEnabled;
   }
 
   @visibleForTesting
@@ -132,6 +138,7 @@ class RemoteConfigService {
     _testBrushTiersEnabled = null;
     _testLayerLockEnabled = null;
     _testFreeLayerLimit = null;
+    _testEditorProButtonEnabled = null;
     _testTutorialLockEnabled = null;
     _testAutoBetweenLockEnabled = null;
     _testSelectToolLockEnabled = null;
@@ -194,6 +201,7 @@ class RemoteConfigService {
           keyBrushTiersEnabled: true,
           keyLayerLockEnabled: true,
           keyFreeLayerLimit: 3,
+          keyEditorProButtonEnabled: true,
         });
         _defaultsApplied = true;
       }
@@ -274,6 +282,16 @@ class RemoteConfigService {
     final rc = _rc;
     if (rc == null) return true;
     return rc.getBool(keyBrushTiersEnabled);
+  }
+
+  /// Editor diamond Pro button switch. Defaults to ON.
+  bool get isEditorProButtonEnabled {
+    if (_testEditorProButtonEnabled != null) {
+      return _testEditorProButtonEnabled!;
+    }
+    final rc = _rc;
+    if (rc == null) return true;
+    return rc.getBool(keyEditorProButtonEnabled);
   }
 
   /// iOS layer limit switch. Defaults to ON when Firebase is unavailable.

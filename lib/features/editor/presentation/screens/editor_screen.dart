@@ -38,6 +38,7 @@ import '../../../../utils/theme/customThems/app_bar_theme.dart';
 import '../../../projects/presentation/screens/create_project_screen.dart';
 import '../../../../services/addHelper/ad_maniget.dart';
 import '../../../settings/presentation/dialogs/contact_us_dialog.dart';
+import '../../../premium/presentation/widgets/editor_pro_button.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
   final String? projectId;
@@ -2346,6 +2347,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     },
                   ),
                   const Spacer(),
+                  const EditorProButton(),
 
                   ListenableBuilder(
                     listenable: controller.drawingController,

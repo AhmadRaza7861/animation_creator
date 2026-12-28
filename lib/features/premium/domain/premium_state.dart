@@ -186,6 +186,52 @@ class PremiumState {
     return intro;
   }
 
+  /// A paid introductory discount (e.g. first year at a lower price) this
+  /// user will really get for [pkg], or null. Like [freeTrialFor] it needs
+  /// App Store-confirmed eligibility, so the paywall never shows a sale
+  /// price the user would not be charged. Nothing appears unless such an
+  /// offer is set up in App Store Connect.
+  IntroductoryPrice? introOfferFor(Package? pkg) {
+    if (pkg == null) return null;
+    final IntroductoryPrice? intro = pkg.storeProduct.introductoryPrice;
+    if (intro == null || intro.price <= 0) return null;
+    if (intro.price >= pkg.storeProduct.price) return null;
+    final status = introEligibility[pkg.storeProduct.identifier];
+    if (status != IntroEligibilityStatus.introEligibilityStatusEligible) {
+      return null;
+    }
+    return intro;
+  }
+
+  /// True when at least one plan has a real, eligible intro discount: the
+  /// paywall then shows its "limited-time offer" banner.
+  bool get hasIntroOffer => packages.any((p) => introOfferFor(p) != null);
+
+  /// Price the user pays for the plan's first full period: the intro price
+  /// when an eligible discount covers exactly one plan period (e.g. first
+  /// year of a yearly plan), otherwise the normal price.
+  double firstPeriodPrice(Package pkg) {
+    final intro = introOfferFor(pkg);
+    if (intro != null && coversOnePlanPeriod(pkg, intro)) return intro.price;
+    return pkg.storeProduct.price;
+  }
+
+  /// Whether [intro] lasts exactly one billing period of [pkg].
+  static bool coversOnePlanPeriod(Package pkg, IntroductoryPrice intro) {
+    final int units = intro.periodNumberOfUnits * (intro.cycles < 1 ? 1 : intro.cycles);
+    final type = SubscriptionPlanTypeX.fromPackage(pkg);
+    return switch (type) {
+      SubscriptionPlanType.yearly =>
+        (intro.periodUnit == PeriodUnit.year && units == 1) ||
+            (intro.periodUnit == PeriodUnit.month && units == 12),
+      SubscriptionPlanType.monthly =>
+        intro.periodUnit == PeriodUnit.month && units == 1,
+      SubscriptionPlanType.weekly =>
+        intro.periodUnit == PeriodUnit.week && units == 1,
+      _ => false,
+    };
+  }
+
   /// The Pro entitlement currently unlocking the app, if any.
   EntitlementInfo? get activeEntitlement {
     final info = customerInfo;
@@ -240,7 +286,7 @@ class PremiumState {
       return null;
     }
 
-    final double candidatePrice = candidate.storeProduct.price;
+    final double candidatePrice = firstPeriodPrice(candidate);
     if (candidatePrice <= 0) return null;
 
     double? expectedFullPrice;

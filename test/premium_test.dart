@@ -645,5 +645,94 @@ void main() {
       expect(find.byType(AnimatedProButton), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
+
+    group('FlipaClip-style paywall extras', () {
+      Offerings introOfferings({double introPrice = 9.99}) {
+        const ctx = PresentedOfferingContext('default', null, null);
+        const monthly = Package(
+          r'$rc_monthly',
+          PackageType.monthly,
+          StoreProduct('clipax_pro_monthly', 'Monthly', 'Clipax Pro Monthly',
+              4.99, r'$4.99', 'USD',
+              subscriptionPeriod: 'P1M', pricePerYearString: r'$59.88'),
+          ctx,
+        );
+        final yearly = Package(
+          r'$rc_annual',
+          PackageType.annual,
+          StoreProduct('clipax_pro_yearly', 'Yearly', 'Clipax Pro Yearly',
+              29.99, r'$29.99', 'USD',
+              subscriptionPeriod: 'P1Y',
+              pricePerMonthString: r'$2.49',
+              introductoryPrice: IntroductoryPrice(introPrice,
+                  '\$${introPrice.toStringAsFixed(2)}', 'P1Y', 1,
+                  PeriodUnit.year, 1)),
+          ctx,
+        );
+        final o = Offering('default', 'Default', const {}, [monthly, yearly],
+            annual: yearly, monthly: monthly);
+        return Offerings({'default': o}, current: o);
+      }
+
+      testWidgets('Eligible intro discount: banner, sale price, struck full price, honest renewal line', (tester) async {
+        final fake = FakeRevenueCatService(initialOfferings: introOfferings());
+        await openPaywall(tester, fake, until: find.text(r'$9.99'));
+
+        expect(find.byKey(const Key('paywall_limited_offer')), findsOneWidget);
+        expect(find.text('LIMITED-TIME OFFER'), findsOneWidget);
+        expect(find.text(r'$9.99'), findsOneWidget);
+        final struck = tester.widget<Text>(find.byKey(const Key('plan_full_price_struck')));
+        expect(struck.data, r'$29.99');
+        expect(struck.style?.decoration, TextDecoration.lineThrough);
+        expect(find.text(r'First year, then $29.99/year'), findsOneWidget);
+        // 9.99 vs 12 x 4.99 = 59.88 -> 83% (like FlipaClip's sale badge).
+        expect(find.text('SAVE 83%'), findsOneWidget);
+        // Monthly card shows its yearly cost.
+        expect(find.text(r'$59.88/year'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('Ineligible or unknown: no banner and normal price', (tester) async {
+        for (final status in [
+          IntroEligibilityStatus.introEligibilityStatusIneligible,
+          IntroEligibilityStatus.introEligibilityStatusUnknown,
+        ]) {
+          final fake = FakeRevenueCatService(initialOfferings: introOfferings())
+            ..trialStatus = status;
+          await openPaywall(tester, fake);
+          expect(find.byKey(const Key('paywall_limited_offer')), findsNothing);
+          expect(find.text(r'$9.99'), findsNothing);
+          expect(find.byKey(const Key('plan_full_price_struck')), findsNothing);
+          expect(find.text('SAVE 50%'), findsOneWidget);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+
+      testWidgets('Sale paywall still fits small phones without overflow', (tester) async {
+        tester.view.devicePixelRatio = 3;
+        tester.view.physicalSize = const Size(375 * 3, 667 * 3);
+        addTearDown(tester.view.reset);
+        await openPaywall(tester, FakeRevenueCatService(initialOfferings: introOfferings()),
+            until: find.text(r'$9.99'));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+
+      testWidgets('Rotating pill cycles through the Pro benefits', (tester) async {
+        tester.view.devicePixelRatio = 3;
+        tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+        addTearDown(tester.view.reset);
+        await openPaywall(tester, FakeRevenueCatService());
+        expect(find.text('No more ads'), findsOneWidget);
+        await tester.pump(RotatingFeaturePill.interval);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('All brushes unlocked'), findsOneWidget);
+        expect(find.text('No more ads'), findsNothing);
+        await tester.pump(RotatingFeaturePill.interval);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Use unlimited layers'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
   });
 }

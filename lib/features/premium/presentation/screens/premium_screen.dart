@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -360,6 +361,14 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
                                         height: 1.35,
                                       ),
                                     ),
+                                    // Short phones (e.g. iPhone SE) skip the pill so the whole
+                                    // paywall still fits without scrolling.
+                                    if (!state.isPro &&
+                                        MediaQuery.sizeOf(context).height >=
+                                            RotatingFeaturePill.minScreenHeight) ...[
+                                      const SizedBox(height: 10),
+                                      const RotatingFeaturePill(),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -674,6 +683,10 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
     final selected = state.selectedPackage;
     return Column(
       children: [
+        if (state.hasIntroOffer) ...[
+          const _LimitedOfferBanner(),
+          const SizedBox(height: 14),
+        ],
         for (int idx = 0; idx < state.packages.length; idx++) ...[
           if (idx > 0) const SizedBox(height: 14),
           _AnimatedPlanCard(
@@ -681,6 +694,7 @@ class _PremiumScreenState extends ConsumerState<PremiumScreen>
             isSelected: selected?.identifier == state.packages[idx].identifier,
             savingsPercent: state.computeSavingsPercent(state.packages[idx]),
             freeTrial: state.freeTrialFor(state.packages[idx]),
+            introOffer: state.introOfferFor(state.packages[idx]),
             shimmerAnimation: _shimmerController,
             onTap: () {
               HapticFeedback.selectionClick();
@@ -997,6 +1011,9 @@ class _AnimatedPlanCard extends StatelessWidget {
   final Package package;
   final bool isSelected;
   final int? savingsPercent;
+
+  /// Eligible paid intro discount (e.g. first year cheaper), or null.
+  final IntroductoryPrice? introOffer;
   final IntroductoryPrice? freeTrial;
   final Animation<double> shimmerAnimation;
   final VoidCallback onTap;
@@ -1005,6 +1022,7 @@ class _AnimatedPlanCard extends StatelessWidget {
     required this.package,
     required this.isSelected,
     required this.savingsPercent,
+    this.introOffer,
     required this.freeTrial,
     required this.shimmerAnimation,
     required this.onTap,
@@ -1018,9 +1036,17 @@ class _AnimatedPlanCard extends StatelessWidget {
     final String? trialLabel = _trialBadgeLabel(context, freeTrial);
     final int? trialLength = freeTrial == null ? null : trialDays(freeTrial!);
     // With a trial, say plainly what happens after it ends.
+    final IntroductoryPrice? intro = trialLength == null ? introOffer : null;
+    final bool introIsFirstYear = intro != null &&
+        PremiumState.coversOnePlanPeriod(package, intro) &&
+        planType == SubscriptionPlanType.yearly;
     final String planSubtitle = trialLength != null
         ? context.tr('proTrialThenPrice', {
             'count': '$trialLength',
+            'price': priceWithPeriod(context, planType, product),
+          })
+        : intro != null
+        ? context.tr(introIsFirstYear ? 'proIntroFirstYear' : 'proIntroThen', {
             'price': priceWithPeriod(context, planType, product),
           })
         : _planSubtitle(context, planType, product);
@@ -1129,7 +1155,7 @@ class _AnimatedPlanCard extends StatelessWidget {
                           Text(
                             planSubtitle,
                             style: TextStyle(
-                              color: trialLength != null
+                              color: trialLength != null || intro != null
                                   ? const Color(0xFF6EE7B7)
                                   : Colors.white.withValues(alpha: 0.66),
                               fontSize: 12,
@@ -1144,15 +1170,38 @@ class _AnimatedPlanCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
+                        if (intro != null)
+                          Text(
+                            product.priceString,
+                            key: const Key('plan_full_price_struck'),
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.5),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              decoration: TextDecoration.lineThrough,
+                              decorationColor: Colors.white70,
+                            ),
+                          ),
                         Text(
-                          product.priceString,
+                          intro?.priceString ?? product.priceString,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
-                        if (product.pricePerMonthString != null &&
+                        if (product.pricePerYearString != null &&
+                            planType == SubscriptionPlanType.monthly)
+                          Text(
+                            '${product.pricePerYearString}/${context.tr('proPeriodYear')}',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.55),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        if (intro == null &&
+                            product.pricePerMonthString != null &&
                             planType == SubscriptionPlanType.yearly)
                           Text(
                             '${product.pricePerMonthString}/${context.tr('proPeriodMonth')}',
@@ -1442,4 +1491,133 @@ class _CtaSheenPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CtaSheenPainter oldDelegate) =>
       oldDelegate.progress != progress;
+}
+
+
+/// "LIMITED-TIME OFFER" banner above the plans. Shown only when a plan has
+/// a real, eligible App Store intro discount ([PremiumState.hasIntroOffer]).
+class _LimitedOfferBanner extends StatelessWidget {
+  const _LimitedOfferBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('paywall_limited_offer'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFEF4444), Color(0xFFFF9318)],
+        ),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.local_fire_department_rounded,
+            color: Colors.white,
+            size: 16,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            context.tr('proLimitedOffer'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.6,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pill under the paywall headline that cycles through the main Pro
+/// benefits, like FlipaClip's rotating feature line.
+class RotatingFeaturePill extends StatefulWidget {
+  const RotatingFeaturePill({super.key});
+
+  static const List<(IconData, String)> items = [
+    (Icons.block_rounded, 'proPillNoAds'),
+    (Icons.brush_rounded, 'proPillBrushes'),
+    (Icons.layers_rounded, 'proPillLayers'),
+    (Icons.school_rounded, 'proPillLessons'),
+    (Icons.auto_fix_high_rounded, 'proPillTools'),
+  ];
+
+  static const Duration interval = Duration(milliseconds: 2400);
+
+  /// Screens shorter than this (logical px) don't show the pill.
+  static const double minScreenHeight = 700;
+
+  @override
+  State<RotatingFeaturePill> createState() => _RotatingFeaturePillState();
+}
+
+class _RotatingFeaturePillState extends State<RotatingFeaturePill> {
+  Timer? _timer;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(RotatingFeaturePill.interval, (_) {
+      if (!mounted) return;
+      setState(() {
+        _index = (_index + 1) % RotatingFeaturePill.items.length;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (IconData icon, String key) = RotatingFeaturePill.items[_index];
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 320),
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.35),
+            end: Offset.zero,
+          ).animate(anim),
+          child: child,
+        ),
+      ),
+      child: Container(
+        key: ValueKey<String>(key),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFF9318).withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: const Color(0xFFFF9318).withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: const Color(0xFFFDE68A), size: 15),
+            const SizedBox(width: 6),
+            Text(
+              context.tr(key),
+              style: const TextStyle(
+                color: Color(0xFFFDE68A),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -62,6 +62,16 @@ class ProFeatureGate {
     }
   }
 
+  /// Diamond Pro button in the editor top bar: free iOS users only. Hidden
+  /// for Pro and Russian users (no upsell, same as the launch paywall).
+  static bool get showEditorProButton {
+    final access = TutorialAccessService.instance;
+    return access.platformLocks &&
+        !access.isPro &&
+        !StoreRegionService.instance.isRussianUser &&
+        RemoteConfigService.instance.isEditorProButtonEnabled;
+  }
+
   /// Free layers per frame.
   static int get freeLayerLimit => RemoteConfigService.instance.freeLayerLimit;
 
