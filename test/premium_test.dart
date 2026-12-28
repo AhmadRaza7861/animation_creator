@@ -725,12 +725,37 @@ void main() {
         await openPaywall(tester, FakeRevenueCatService());
         expect(find.text('No more ads'), findsOneWidget);
         await tester.pump(RotatingFeaturePill.interval);
-        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 600));
         expect(find.text('All brushes unlocked'), findsOneWidget);
         expect(find.text('No more ads'), findsNothing);
         await tester.pump(RotatingFeaturePill.interval);
-        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 600));
         expect(find.text('Use unlimited layers'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      });
+
+      testWidgets('Rotating pill never shows two texts at once mid-swap', (tester) async {
+        tester.view.devicePixelRatio = 3;
+        tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+        addTearDown(tester.view.reset);
+        await openPaywall(tester, FakeRevenueCatService());
+        double opacityOf(String text) {
+          final f = find.text(text);
+          if (f.evaluate().isEmpty) return 0;
+          final fades = tester.widgetList<FadeTransition>(
+            find.ancestor(of: f, matching: find.byType(FadeTransition)),
+          );
+          return fades.fold<double>(1, (v, ft) => v * ft.opacity.value);
+        }
+        await tester.pump(RotatingFeaturePill.interval);
+        for (int ms = 0; ms <= 520; ms += 40) {
+          final double a = opacityOf('No more ads');
+          final double b = opacityOf('All brushes unlocked');
+          expect(a > 0.01 && b > 0.01, isFalse,
+              reason: 'both visible at ${ms}ms: old=$a new=$b');
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        expect(opacityOf('All brushes unlocked'), greaterThan(0.99));
         await tester.pumpWidget(const SizedBox());
       });
     });

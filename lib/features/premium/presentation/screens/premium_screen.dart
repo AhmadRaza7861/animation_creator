@@ -1581,7 +1581,11 @@ class _RotatingFeaturePillState extends State<RotatingFeaturePill> {
   Widget build(BuildContext context) {
     final (IconData icon, String key) = RotatingFeaturePill.items[_index];
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 320),
+      duration: const Duration(milliseconds: 520),
+      // Old pill leaves in the first half, new one arrives in the second,
+      // so two texts never overlap mid-swap.
+      switchInCurve: const Interval(0.5, 1.0, curve: Curves.easeOut),
+      switchOutCurve: const Interval(0.5, 1.0, curve: Curves.easeIn),
       transitionBuilder: (child, anim) => FadeTransition(
         opacity: anim,
         child: SlideTransition(
