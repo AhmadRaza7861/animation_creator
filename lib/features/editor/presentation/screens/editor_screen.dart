@@ -66,6 +66,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Offset? _brushPanelPosition;
   Offset? _rulerBarPosition;
   bool _loadFailureShown = false;
+  // Riverpod 3 forbids `ref` inside dispose(): keep the controller so the
+  // final save on leaving the editor still runs.
+  EditorController? _controllerForDispose;
 
   @override
   void initState() {
@@ -79,9 +82,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     WidgetsBinding.instance.removeObserver(this);
     FrameAudioScrubber.instance.release();
     try {
-      ref
-          .read(editorControllerProvider(widget.projectId))
-          .saveProject(immediate: true, stampStickers: true);
+      _controllerForDispose?.saveProject(immediate: true, stampStickers: true);
     } catch (_) {}
     _resetViewAnim.dispose();
     _transformationController.dispose();
@@ -1284,6 +1285,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(editorControllerProvider(widget.projectId));
+    _controllerForDispose = controller;
 
     if (controller.isLoadingProject) {
       return ProjectLoadingView(
