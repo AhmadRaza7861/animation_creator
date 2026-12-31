@@ -79,3 +79,10 @@ flutter {
     source = "../.."
 }
 
+
+dependencies {
+    // play-services-ads pulls WorkManager 2.7.0 (Room 2.2.5), whose
+    // reflection-based database lookup breaks under AGP 9 R8 and crashed the
+    // app at startup in Play's pre-launch lab. Force a current WorkManager.
+    implementation("androidx.work:work-runtime:2.12.0")
+}

@@ -58,3 +58,7 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# WorkManager / Room: keep generated database implementations
+-keep class * extends androidx.room.RoomDatabase { <init>(...); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
