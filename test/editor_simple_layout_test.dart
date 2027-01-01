@@ -345,16 +345,38 @@ void main() {
       c.drawingController.drawConfig.value.color.a,
       closeTo(c.colorOpacity, 0.01),
     );
-    // The full popup (presets, stabilizer) is still there.
+    // Tapping a value opens its presets.
+    await tester.tap(find.textContaining('px'));
+    await settle(tester);
+    await tester.tap(find.text('18'));
+    await settle(tester);
+    expect(c.globalStrokeWidth, 18);
+    expect(c.drawingController.drawConfig.value.strokeWidth, 18);
+    expect(find.text('18px'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('30'), findsNothing);
+    await tester.tap(find.text('${(c.colorOpacity * 100).round()}%'));
+    await settle(tester);
+    await tester.tap(find.text('50%'));
+    await settle(tester);
+    expect(c.colorOpacity, 0.5);
+    expect(c.drawingController.drawConfig.value.color.a, closeTo(0.5, 0.01));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    // The stabilizer has its own named button, and nothing else in its popup.
+    expect(find.text('Stabilizer'), findsOneWidget);
+    final int sliders = find.byType(Slider).evaluate().length;
     await tester.tap(find.byKey(const ValueKey<String>('brush_options')));
     await settle(tester);
-    expect(find.text('Stabilizer'), findsOneWidget);
-    final Rect popup = tester.getRect(find.text('Stabilizer'));
-    expect(popup.bottom, lessThan(760));
+    expect(find.text('Smooths shaky lines'), findsOneWidget);
+    expect(find.byType(Slider).evaluate().length, sliders + 1);
+    expect(find.text('18'), findsNothing);
+    expect(tester.getRect(find.text('Strong')).bottom, lessThan(760));
     // Back closes the popup first; it must not leave the editor.
     await tester.binding.handlePopRoute();
     await settle(tester);
-    expect(find.text('Stabilizer'), findsNothing);
+    expect(find.text('Smooths shaky lines'), findsNothing);
     expect(bar('tools'), findsOneWidget);
     await finish(tester);
   });

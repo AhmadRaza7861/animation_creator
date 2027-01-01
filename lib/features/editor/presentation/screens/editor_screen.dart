@@ -124,7 +124,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
   // One-button hide: more room to draw. Always starts with the tools visible.
   bool _toolsHidden = false;
-  final MenuController _sizeMenuController = MenuController();
+  // Popups of the slider row; Back closes an open one first.
+  final MenuController _optionsMenu = MenuController();
+  final MenuController _sizePresetsMenu = MenuController();
+  final MenuController _strengthPresetsMenu = MenuController();
   // Resting view (whole canvas between the bars) the view returns to.
   Matrix4? _homeView;
   bool _animateToNextHome = false;
@@ -1369,9 +1372,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        if (_sizeMenuController.isOpen) {
-          _sizeMenuController.close();
-          return;
+        for (final MenuController menu in <MenuController>[
+          _optionsMenu,
+          _sizePresetsMenu,
+          _strengthPresetsMenu,
+        ]) {
+          if (menu.isOpen) {
+            menu.close();
+            return;
+          }
         }
         if (_toolsHidden) {
           _setToolsHidden(false);
@@ -1919,884 +1928,73 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   );
   }
 
-  /// Opens the full size / opacity / strength popup with presets, the
-  /// stabilizer and the fill tolerance.
-  Widget _buildSizeMenu(EditorController controller) {
-    return ValueListenableBuilder<DrawConfig>(
-                    valueListenable: controller.drawingController.drawConfig,
-                    builder: (context, config, child) {
-                      final showSize = config.contentType != Lasso;
-                      if (!showSize) return const SizedBox.shrink();
-
-                      return MenuAnchor(
-                        controller: _sizeMenuController,
-                        style: MenuStyle(
-                          padding: WidgetStateProperty.all(EdgeInsets.zero),
-                          shape: WidgetStateProperty.all(
-                            RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                          ),
-                          backgroundColor: WidgetStateProperty.all(
-                            Colors.white,
-                          ),
-                          elevation: WidgetStateProperty.all(12),
-                          shadowColor: WidgetStateProperty.all(
-                            Colors.black.withValues(alpha: 0.12),
-                          ),
-                          surfaceTintColor: WidgetStateProperty.all(
-                            Colors.transparent,
-                          ),
+  /// Opens the stabilizer (fill threshold for the paint bucket). Tools that
+  /// have neither get no button.
+  Widget _buildOptionsButton(EditorController controller, DrawConfig config) {
+    final bool isFill = config.contentType == FillContent;
+    if (!isFill &&
+        !DrawingController.isStabilizableContent(
+          controller.drawingController.currentContent,
+        )) {
+      return const SizedBox(width: 8);
+    }
+    // Accent = the stabilizer is on.
+    final Color color = !isFill && DrawingController.stabilizerStrength > 0.0
+        ? ColorConstants.accent
+        : const Color(0xFF475569);
+    return MenuAnchor(
+      controller: _optionsMenu,
+      style: quickMenuStyle,
+      menuChildren: [
+        Container(
+          width: 268,
+          padding: const EdgeInsets.all(16),
+          child: isFill
+              ? const FillThresholdControl()
+              : StabilizerControl(onChanged: (_) => setState(() {})),
+        ),
+      ],
+      builder: (context, menu, _) => Semantics(
+        button: true,
+        child: GestureDetector(
+          key: const ValueKey<String>('brush_options'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => menu.isOpen ? menu.close() : menu.open(),
+          child: SizedBox(
+            width: 62,
+            height: EditorViewLayout.optionsRow,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    isFill ? Icons.tune_rounded : Icons.gesture_rounded,
+                    size: 19,
+                    color: color,
+                  ),
+                  SizedBox(
+                    height: 13,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        context.tr(isFill ? 'fill_threshold' : 'stabilizer'),
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: color,
                         ),
-                        builder:
-                            (
-                              BuildContext context,
-                              MenuController menuController,
-                              Widget? child,
-                            ) {
-                              return GestureDetector(
-                                onTap: () {
-                                  if (menuController.isOpen) {
-                                    menuController.close();
-                                  } else {
-                                    menuController.open();
-                                  }
-                                },
-                                child: Container(
-                                  key: const ValueKey<String>('brush_options'),
-                                  width: 40,
-                                  height: EditorViewLayout.optionsRow,
-                                  color: Colors.transparent,
-                                  alignment: Alignment.center,
-                                  child: Icon(
-                                    Icons.tune_rounded,
-                                    size: 20,
-                                    // Accent = the stabilizer is on.
-                                    color: DrawingController
-                                                    .stabilizerStrength >
-                                                0.0 &&
-                                            DrawingController
-                                                .isStabilizableContent(
-                                              controller.drawingController
-                                                  .currentContent,
-                                            )
-                                        ? ColorConstants.accent
-                                        : const Color(0xFF475569),
-                                  ),
-                                ),
-                              );
-                            },
-                        menuChildren: [
-                          StatefulBuilder(
-                            builder: (context, setPopupState) {
-                              final bool isBlurActive =
-                                  controller.activeCategory == 'Blur' ||
-                                  config.contentType == BlurContent;
-                              final bool isSmudgeActive =
-                                  controller.activeCategory == 'Smudge' ||
-                                  config.contentType == SmudgeContent;
-                              final double currentWidth =
-                                  controller.globalStrokeWidth;
-                              final double currentOpacity =
-                                  controller.colorOpacity;
-                              final sizePresets = [
-                                2.0,
-                                5.0,
-                                10.0,
-                                18.0,
-                                30.0,
-                                50.0,
-                              ];
-                              final opacityPresets = [0.25, 0.50, 0.75, 1.0];
-                              final blurPresets = [0.0, 0.25, 0.50, 0.75, 1.0];
-                              final smudgePresets = [
-                                0.0,
-                                0.25,
-                                0.50,
-                                0.75,
-                                1.0,
-                              ];
-
-                              final baseColor = config.color.withOpacity(1.0);
-                              final previewColor = baseColor.withOpacity(
-                                currentOpacity,
-                              );
-
-                              return Container(
-                                width: 268,
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    // 1. Live Preview Card
-                                    Container(
-                                      height: 60,
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(16),
-                                        border: Border.all(
-                                          color: const Color(0xFFE2E8F0),
-                                          width: 1.0,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(
-                                              alpha: 0.03,
-                                            ),
-                                            blurRadius: 6,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ],
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(15),
-                                        child: Stack(
-                                          children: [
-                                            if (!isBlurActive &&
-                                                !isSmudgeActive)
-                                              const Positioned.fill(
-                                                child: CustomPaint(
-                                                  painter:
-                                                      _CheckerboardPainter(),
-                                                ),
-                                              ),
-                                            Positioned.fill(
-                                              child: CustomPaint(
-                                                painter: isBlurActive
-                                                    ? BlurPreviewPainter(
-                                                        controller.blurStrength,
-                                                        currentWidth,
-                                                      )
-                                                    : isSmudgeActive
-                                                    ? SmudgePreviewPainter(
-                                                        controller
-                                                            .smudgeStrength,
-                                                        currentWidth,
-                                                      )
-                                                    : StrokePreviewPainter(
-                                                        currentWidth,
-                                                        previewColor,
-                                                      ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 16),
-
-                                    // 2. Brush Size Header
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            SvgPicture.asset(
-                                              isBlurActive
-                                                  ? AssetConstants.blur_icon
-                                                  : isSmudgeActive
-                                                  ? AssetConstants.smudge_icon
-                                                  : AssetConstants.stock_icon,
-                                              width: 14,
-                                              height: 14,
-                                              colorFilter:
-                                                  const ColorFilter.mode(
-                                                    Color(0xFF475569),
-                                                    BlendMode.srcIn,
-                                                  ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              isBlurActive
-                                                  ? context.tr('blur') +
-                                                        ' ' +
-                                                        context.tr('size')
-                                                  : isSmudgeActive
-                                                  ? context.tr('smudge') +
-                                                        ' ' +
-                                                        context.tr('size')
-                                                  : context.tr('brush') +
-                                                        ' ' +
-                                                        context.tr('size'),
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF1E293B),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 2.5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: ColorConstants.accent
-                                                .withValues(alpha: 0.12),
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            '${currentWidth.round()} px',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: ColorConstants.accent,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-
-                                    // 3. Brush Size Slider
-                                    SliderTheme(
-                                      data: SliderTheme.of(context).copyWith(
-                                        trackHeight: 5,
-                                        activeTrackColor: ColorConstants.accent,
-                                        inactiveTrackColor: const Color(
-                                          0xFFF1F5F9,
-                                        ),
-                                        thumbColor: Colors.white,
-                                        thumbShape: const RoundSliderThumbShape(
-                                          enabledThumbRadius: 8,
-                                          elevation: 3,
-                                          pressedElevation: 5,
-                                        ),
-                                        overlayColor: ColorConstants.accent
-                                            .withValues(alpha: 0.15),
-                                        overlayShape:
-                                            const RoundSliderOverlayShape(
-                                              overlayRadius: 16,
-                                            ),
-                                        trackShape:
-                                            const RoundedRectSliderTrackShape(),
-                                      ),
-                                      child: Slider(
-                                        value: currentWidth.clamp(1.0, 50.0),
-                                        min: 1.0,
-                                        max: 50.0,
-                                        onChanged: (val) {
-                                          setPopupState(() {
-                                            controller.globalStrokeWidth = val;
-                                          });
-                                          controller.drawingController.setStyle(
-                                            strokeWidth: val,
-                                          );
-                                          setState(() {});
-                                        },
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-
-                                    // 4. Brush Size Quick Presets
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: sizePresets.map((p) {
-                                        final isSelected =
-                                            currentWidth.round() == p.round();
-                                        return GestureDetector(
-                                          onTap: () {
-                                            setPopupState(() {
-                                              controller.globalStrokeWidth = p;
-                                            });
-                                            controller.drawingController
-                                                .setStyle(strokeWidth: p);
-                                            setState(() {});
-                                          },
-                                          child: AnimatedContainer(
-                                            duration: const Duration(
-                                              milliseconds: 150,
-                                            ),
-                                            width: 34,
-                                            height: 30,
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                              color: isSelected
-                                                  ? ColorConstants.accent
-                                                  : const Color(0xFFF8FAFC),
-                                              border: Border.all(
-                                                color: isSelected
-                                                    ? Colors.transparent
-                                                    : const Color(0xFFE2E8F0),
-                                                width: 1.0,
-                                              ),
-                                              boxShadow: isSelected
-                                                  ? [
-                                                      BoxShadow(
-                                                        color: ColorConstants
-                                                            .accent
-                                                            .withValues(
-                                                              alpha: 0.3,
-                                                            ),
-                                                        blurRadius: 6,
-                                                        offset: const Offset(
-                                                          0,
-                                                          2,
-                                                        ),
-                                                      ),
-                                                    ]
-                                                  : null,
-                                            ),
-                                            child: Text(
-                                              '${p.round()}',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: isSelected
-                                                    ? Colors.white
-                                                    : const Color(0xFF475569),
-                                              ),
-                                            ),
-                                          ),
-                                        );
-                                      }).toList(),
-                                    ),
-
-                                    // 5. Divider
-                                    Container(
-                                      height: 1,
-                                      margin: const EdgeInsets.symmetric(
-                                        vertical: 14,
-                                      ),
-                                      color: const Color(0xFFF1F5F9),
-                                    ),
-
-                                    if (isBlurActive) ...[
-                                      // 6. Blur Intensity Header
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              SvgPicture.asset(
-                                                AssetConstants.blur_icon,
-                                                width: 15,
-                                                height: 15,
-                                                colorFilter:
-                                                    const ColorFilter.mode(
-                                                      Color(0xFF475569),
-                                                      BlendMode.srcIn,
-                                                    ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                context.tr('blur'),
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF1E293B),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 2.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: ColorConstants.accent
-                                                  .withValues(alpha: 0.12),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              '${(controller.blurStrength * 100).round()}%',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                                color: ColorConstants.accent,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-
-                                      // 7. Blur Intensity Slider (0% to 100%)
-                                      SliderTheme(
-                                        data: SliderTheme.of(context).copyWith(
-                                          trackHeight: 5,
-                                          activeTrackColor:
-                                              ColorConstants.accent,
-                                          inactiveTrackColor: const Color(
-                                            0xFFF1F5F9,
-                                          ),
-                                          thumbColor: Colors.white,
-                                          thumbShape:
-                                              const RoundSliderThumbShape(
-                                                enabledThumbRadius: 8,
-                                                elevation: 3,
-                                                pressedElevation: 5,
-                                              ),
-                                          overlayColor: ColorConstants.accent
-                                              .withValues(alpha: 0.15),
-                                          overlayShape:
-                                              const RoundSliderOverlayShape(
-                                                overlayRadius: 16,
-                                              ),
-                                          trackShape:
-                                              const RoundedRectSliderTrackShape(),
-                                        ),
-                                        child: Slider(
-                                          value: controller.blurStrength.clamp(
-                                            0.0,
-                                            1.0,
-                                          ),
-                                          min: 0.0,
-                                          max: 1.0,
-                                          onChanged: (val) {
-                                            setPopupState(() {
-                                              controller.blurStrength = val;
-                                            });
-                                            setState(() {});
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-
-                                      // 8. Blur Intensity Quick Presets
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: blurPresets.map((b) {
-                                          final isSelected =
-                                              (controller.blurStrength - b)
-                                                  .abs() <
-                                              0.04;
-                                          return GestureDetector(
-                                            onTap: () {
-                                              setPopupState(() {
-                                                controller.blurStrength = b;
-                                              });
-                                              setState(() {});
-                                            },
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                milliseconds: 150,
-                                              ),
-                                              width: 42,
-                                              height: 30,
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                borderRadius:
-                                                    BorderRadius.circular(10),
-                                                color: isSelected
-                                                    ? ColorConstants.accent
-                                                    : const Color(0xFFF8FAFC),
-                                                border: Border.all(
-                                                  color: isSelected
-                                                      ? Colors.transparent
-                                                      : const Color(0xFFE2E8F0),
-                                                  width: 1.0,
-                                                ),
-                                                boxShadow: isSelected
-                                                    ? [
-                                                        BoxShadow(
-                                                          color: ColorConstants
-                                                              .accent
-                                                              .withValues(
-                                                                alpha: 0.3,
-                                                              ),
-                                                          blurRadius: 6,
-                                                          offset: const Offset(
-                                                            0,
-                                                            2,
-                                                          ),
-                                                        ),
-                                                      ]
-                                                    : null,
-                                              ),
-                                              child: Text(
-                                                '${(b * 100).round()}%',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isSelected
-                                                      ? Colors.white
-                                                      : const Color(0xFF475569),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ] else if (isSmudgeActive) ...[
-                                      // 6. Smudge Intensity Header
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              SvgPicture.asset(
-                                                AssetConstants.smudge_icon,
-                                                width: 15,
-                                                height: 15,
-                                                colorFilter:
-                                                    const ColorFilter.mode(
-                                                      Color(0xFF475569),
-                                                      BlendMode.srcIn,
-                                                    ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                context.tr('smudge'),
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF1E293B),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 2.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: ColorConstants.accent
-                                                  .withValues(alpha: 0.12),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              '${(controller.smudgeStrength * 100).round()}%',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                                color: ColorConstants.accent,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-
-                                      // 7. Smudge Intensity Slider (0% to 100%)
-                                      SliderTheme(
-                                        data: SliderTheme.of(context).copyWith(
-                                          trackHeight: 5,
-                                          activeTrackColor:
-                                              ColorConstants.accent,
-                                          inactiveTrackColor: const Color(
-                                            0xFFF1F5F9,
-                                          ),
-                                          thumbColor: Colors.white,
-                                          thumbShape:
-                                              const RoundSliderThumbShape(
-                                                enabledThumbRadius: 8,
-                                                elevation: 3,
-                                                pressedElevation: 5,
-                                              ),
-                                          overlayColor: ColorConstants.accent
-                                              .withValues(alpha: 0.15),
-                                          overlayShape:
-                                              const RoundSliderOverlayShape(
-                                                overlayRadius: 16,
-                                              ),
-                                          trackShape:
-                                              const RoundedRectSliderTrackShape(),
-                                        ),
-                                        child: Slider(
-                                          value: controller.smudgeStrength
-                                              .clamp(0.0, 1.0),
-                                          min: 0.0,
-                                          max: 1.0,
-                                          onChanged: (val) {
-                                            setPopupState(() {
-                                              controller.smudgeStrength = val;
-                                            });
-                                            setState(() {});
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-
-                                      // 8. Smudge Intensity Quick Presets
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: smudgePresets.map((b) {
-                                          final isSelected =
-                                              (controller.smudgeStrength - b)
-                                                  .abs() <
-                                              0.04;
-                                          return GestureDetector(
-                                            onTap: () {
-                                              setPopupState(() {
-                                                controller.smudgeStrength = b;
-                                              });
-                                              setState(() {});
-                                            },
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                milliseconds: 150,
-                                              ),
-                                              width: 42,
-                                              height: 30,
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                borderRadius:
-                                                    BorderRadius.circular(10),
-                                                color: isSelected
-                                                    ? ColorConstants.accent
-                                                    : const Color(0xFFF8FAFC),
-                                                border: Border.all(
-                                                  color: isSelected
-                                                      ? Colors.transparent
-                                                      : const Color(0xFFE2E8F0),
-                                                  width: 1.0,
-                                                ),
-                                                boxShadow: isSelected
-                                                    ? [
-                                                        BoxShadow(
-                                                          color: ColorConstants
-                                                              .accent
-                                                              .withValues(
-                                                                alpha: 0.3,
-                                                              ),
-                                                          blurRadius: 6,
-                                                          offset: const Offset(
-                                                            0,
-                                                            2,
-                                                          ),
-                                                        ),
-                                                      ]
-                                                    : null,
-                                              ),
-                                              child: Text(
-                                                '${(b * 100).round()}%',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isSelected
-                                                      ? Colors.white
-                                                      : const Color(0xFF475569),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ] else ...[
-                                      // 6. Opacity Header
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.opacity_rounded,
-                                                size: 15,
-                                                color: Color(0xFF475569),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                context.tr('opacity'),
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF1E293B),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 2.5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: ColorConstants.accent
-                                                  .withValues(alpha: 0.12),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              '${(currentOpacity * 100).round()}%',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                                color: ColorConstants.accent,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-
-                                      // 7. Opacity Slider
-                                      SliderTheme(
-                                        data: SliderTheme.of(context).copyWith(
-                                          trackHeight: 5,
-                                          activeTrackColor:
-                                              ColorConstants.accent,
-                                          inactiveTrackColor: const Color(
-                                            0xFFF1F5F9,
-                                          ),
-                                          thumbColor: Colors.white,
-                                          thumbShape:
-                                              const RoundSliderThumbShape(
-                                                enabledThumbRadius: 8,
-                                                elevation: 3,
-                                                pressedElevation: 5,
-                                              ),
-                                          overlayColor: ColorConstants.accent
-                                              .withValues(alpha: 0.15),
-                                          overlayShape:
-                                              const RoundSliderOverlayShape(
-                                                overlayRadius: 16,
-                                              ),
-                                          trackShape:
-                                              const RoundedRectSliderTrackShape(),
-                                        ),
-                                        child: Slider(
-                                          value: currentOpacity.clamp(
-                                            0.05,
-                                            1.0,
-                                          ),
-                                          min: 0.05,
-                                          max: 1.0,
-                                          onChanged: (val) {
-                                            setPopupState(() {
-                                              controller.colorOpacity = val;
-                                            });
-                                            controller.drawingController
-                                                .setStyle(
-                                                  color: baseColor.withOpacity(
-                                                    val,
-                                                  ),
-                                                );
-                                            setState(() {});
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-
-                                      // 8. Opacity Quick Presets
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: opacityPresets.map((o) {
-                                          final isSelected =
-                                              (currentOpacity - o).abs() < 0.04;
-                                          return GestureDetector(
-                                            onTap: () {
-                                              setPopupState(() {
-                                                controller.colorOpacity = o;
-                                              });
-                                              controller.drawingController
-                                                  .setStyle(
-                                                    color: baseColor
-                                                        .withOpacity(o),
-                                                  );
-                                              setState(() {});
-                                            },
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                milliseconds: 150,
-                                              ),
-                                              width: 54,
-                                              height: 30,
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                borderRadius:
-                                                    BorderRadius.circular(10),
-                                                color: isSelected
-                                                    ? ColorConstants.accent
-                                                    : const Color(0xFFF8FAFC),
-                                                border: Border.all(
-                                                  color: isSelected
-                                                      ? Colors.transparent
-                                                      : const Color(0xFFE2E8F0),
-                                                  width: 1.0,
-                                                ),
-                                                boxShadow: isSelected
-                                                    ? [
-                                                        BoxShadow(
-                                                          color: ColorConstants
-                                                              .accent
-                                                              .withValues(
-                                                                alpha: 0.3,
-                                                              ),
-                                                          blurRadius: 6,
-                                                          offset: const Offset(
-                                                            0,
-                                                            2,
-                                                          ),
-                                                        ),
-                                                      ]
-                                                    : null,
-                                              ),
-                                              child: Text(
-                                                '${(o * 100).round()}%',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: isSelected
-                                                      ? Colors.white
-                                                      : const Color(0xFF475569),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ],
-
-                                    // 9. Brush Stabilizer (freehand tools only)
-                                    if (DrawingController.isStabilizableContent(
-                                      controller.drawingController
-                                          .currentContent,
-                                    )) ...[
-                                      Container(
-                                        height: 1,
-                                        margin: const EdgeInsets.symmetric(
-                                          vertical: 14,
-                                        ),
-                                        color: const Color(0xFFF1F5F9),
-                                      ),
-                                      StabilizerControl(
-                                        onChanged: (_) => setState(() {}),
-                                      ),
-                                    ],
-                                    // 10. Fill threshold (paint bucket only)
-                                    if (config.contentType == FillContent) ...[
-                                      Container(
-                                        height: 1,
-                                        margin: const EdgeInsets.symmetric(
-                                          vertical: 14,
-                                        ),
-                                        color: const Color(0xFFF1F5F9),
-                                      ),
-                                      const FillThresholdControl(),
-                                    ],
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      );
-                    },
-                  );
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Colour shown on the colour button (the active object's, or the brush's).
@@ -2833,6 +2031,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         final bool isSmudge = controller.activeCategory == 'Smudge';
         final bool isFill = controller.activeCategory == 'Paint';
         final double width = controller.globalStrokeWidth;
+        String percent(double v) => '${(v * 100).round()}%';
+
+        final Widget preview = isBlur
+            ? CustomPaint(
+                painter: BlurPreviewPainter(controller.blurStrength, width),
+              )
+            : isSmudge
+                ? CustomPaint(
+                    painter: SmudgePreviewPainter(
+                      controller.smudgeStrength,
+                      width,
+                    ),
+                  )
+                : CustomPaint(
+                    painter: const _CheckerboardPainter(),
+                    foregroundPainter: StrokePreviewPainter(
+                      width,
+                      config.color.withValues(alpha: controller.colorOpacity),
+                    ),
+                  );
 
         final Widget second;
         if (isBlur || isSmudge) {
@@ -2850,7 +2068,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             value: strength,
             min: 0.0,
             max: 1.0,
-            valueText: '${(strength * 100).round()}%',
+            valueText: percent(strength),
+            presets: const <double>[0.0, 0.25, 0.50, 0.75, 1.0],
+            presetText: percent,
+            preview: preview,
+            menuController: _strengthPresetsMenu,
             onChanged: (double v) {
               if (isBlur) {
                 controller.blurStrength = v;
@@ -2867,7 +2089,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             value: controller.colorOpacity,
             min: 0.05,
             max: 1.0,
-            valueText: '${(controller.colorOpacity * 100).round()}%',
+            valueText: percent(controller.colorOpacity),
+            presets: const <double>[0.25, 0.50, 0.75, 1.0],
+            presetText: percent,
+            preview: preview,
+            menuController: _strengthPresetsMenu,
             onChanged: (double v) {
               controller.colorOpacity = v;
               controller.drawingController.setStyle(
@@ -2904,6 +2130,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                       min: 1.0,
                       max: 50.0,
                       valueText: '${width.round()}px',
+                      presets: const <double>[2, 5, 10, 18, 30, 50],
+                      presetText: (double v) => '${v.round()}',
+                      preview: preview,
+                      menuController: _sizePresetsMenu,
                       onChanged: (double v) {
                         controller.globalStrokeWidth = v;
                         controller.drawingController.setStyle(strokeWidth: v);
@@ -2911,7 +2141,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     ),
                   ),
                 Expanded(child: second),
-                _buildSizeMenu(controller),
+                _buildOptionsButton(controller, config),
               ],
             ),
           ),
