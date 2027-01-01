@@ -1247,4 +1247,11 @@ const Map<String, String> esTranslations = {
   'stab_strong': 'Fuerte',
   'previewSoundOn': 'Sonido activado',
   'previewSoundOff': 'Sonido desactivado',
+  'tools': 'Herramientas',
+  'swap': 'Cambiar',
+  'hide': 'Ocultar',
+  'show': 'Mostrar',
+  'onionOn': 'Papel cebolla activado',
+  'onionOff': 'Papel cebolla desactivado',
+  'toolsSelectAnimate': 'Seleccionar y animar',
 };

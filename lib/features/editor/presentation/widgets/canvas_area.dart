@@ -8,6 +8,7 @@ import '../../../../../package_code/src/drawing_controller.dart';
 import '../../../../../package_code/src/ruler/ruler_config.dart';
 import '../controllers/editor_providers.dart';
 import '../controllers/editor_controller.dart';
+import 'editor_view_layout.dart';
 import '../widgets/sticker_widgets/text_sticker_widget.dart';
 import '../widgets/sticker_widgets/shape_sticker_widget.dart';
 import '../widgets/sticker_widgets/straight_line_sticker_widget.dart';
@@ -23,10 +24,20 @@ class CanvasArea extends ConsumerWidget {
   final String? projectId;
   final TransformationController transformationController;
 
+  /// Area the canvas size is derived from. Strokes are stored in canvas
+  /// pixels, so this must not change when the editor's bars move or hide.
+  /// Null: the space this widget gets.
+  final Size? designSize;
+
+  /// Space covered by the top bar; hints are shown below it.
+  final double topInset;
+
   const CanvasArea({
     super.key,
     required this.projectId,
     required this.transformationController,
+    this.designSize,
+    this.topInset = 0.0,
   });
 
   void _showAddTextStickerDialogAtPosition(
@@ -105,6 +116,7 @@ class CanvasArea extends ConsumerWidget {
               },
               transformationController: transformationController,
               alignment: Alignment.center,
+              indicatorTopInset: topInset,
               controller: controller.drawingController,
               isGridEnabled: controller.isGridEnabled,
               gridOpacity: controller.gridOpacity,
@@ -371,7 +383,7 @@ class CanvasArea extends ConsumerWidget {
                 !controller.hasShownStickerHint &&
                 controller.activeCategory == 'Brush')
               Positioned(
-                top: 12,
+                top: 12 + topInset,
                 left: 16,
                 right: 16,
                 child: Center(
@@ -445,7 +457,7 @@ class CanvasArea extends ConsumerWidget {
               ),
             if (controller.activeCategory == 'Select' && activeSticker == null)
               Positioned(
-                top: 12,
+                top: 12 + topInset,
                 left: 16,
                 right: 16,
                 child: Center(
@@ -474,12 +486,14 @@ class CanvasArea extends ConsumerWidget {
                             colorFilter: const ColorFilter.mode(Colors.white70, BlendMode.srcIn),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            context.tr('selectToolHint'),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
+                          Flexible(
+                            child: Text(
+                              context.tr('selectToolHint'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ),
                         ],
@@ -498,20 +512,10 @@ class CanvasArea extends ConsumerWidget {
         final double maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 400.0;
         final double maxH = constraints.maxHeight.isFinite ? constraints.maxHeight : 400.0;
         final double ratio = controller.aspectRatio;
-        controller.canvasViewportSize = Size(maxW, maxH);
+        final Size area = designSize ?? Size(maxW, maxH);
+        controller.canvasViewportSize = area;
 
-        double canvasWidth;
-        double canvasHeight;
-
-        if (maxW / maxH > ratio) {
-          canvasHeight = maxH;
-          canvasWidth = maxH * ratio;
-        } else {
-          canvasWidth = maxW;
-          canvasHeight = maxW / ratio;
-        }
-
-        final Size currentCanvasSize = Size(canvasWidth, canvasHeight);
+        final Size currentCanvasSize = EditorViewLayout.canvasSize(area, ratio);
         controller.checkAndScaleLegacyCanvasSize(currentCanvasSize);
 
         return SizedBox(

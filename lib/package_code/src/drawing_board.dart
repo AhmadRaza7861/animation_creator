@@ -52,6 +52,7 @@ class DrawingBoard extends StatefulWidget {
     this.foreground,
     this.isDrawingEnabled = true,
     this.onTwoFingerTap,
+    this.indicatorTopInset = 0.0,
     this.isGridEnabled = false,
     this.gridOpacity = 0.25,
     this.gridVerticalSpacing = 80.0,
@@ -143,6 +144,9 @@ class DrawingBoard extends StatefulWidget {
   /// [kTwoFingerTapMaxDuration], barely moving). Used for Undo, like
   /// Procreate/ibisPaint. Never fires during pinch-zoom or panning.
   final VoidCallback? onTwoFingerTap;
+
+  /// Extra space above the rotation angle readout (a bar over the board).
+  final double indicatorTopInset;
 
   static const Duration kTwoFingerTapMaxDuration = Duration(milliseconds: 300);
   static const double kTwoFingerTapMaxMove = 20.0;
@@ -601,7 +605,7 @@ class _DrawingBoardState extends State<DrawingBoard>
 
   Widget _buildAngleIndicator() {
     return Positioned(
-      top: 12,
+      top: 12 + widget.indicatorTopInset,
       left: 0,
       right: 0,
       child: IgnorePointer(

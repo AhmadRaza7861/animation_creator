@@ -1247,4 +1247,11 @@ const Map<String, String> jaTranslations = {
   'stab_strong': '強',
   'previewSoundOn': 'サウンドオン',
   'previewSoundOff': 'サウンドオフ',
+  'tools': 'ツール',
+  'swap': '切替',
+  'hide': '隠す',
+  'show': '表示',
+  'onionOn': 'オニオンスキン オン',
+  'onionOff': 'オニオンスキン オフ',
+  'toolsSelectAnimate': '選択とアニメ',
 };

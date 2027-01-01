@@ -1247,4 +1247,11 @@ const Map<String, String> idTranslations = {
   'stab_strong': 'Kuat',
   'previewSoundOn': 'Suara aktif',
   'previewSoundOff': 'Suara mati',
+  'tools': 'Alat',
+  'swap': 'Tukar',
+  'hide': 'Sembunyikan',
+  'show': 'Tampilkan',
+  'onionOn': 'Onion skin aktif',
+  'onionOff': 'Onion skin nonaktif',
+  'toolsSelectAnimate': 'Pilih & animasikan',
 };

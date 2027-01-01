@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../../package_code/paint_contents.dart';
+import '../../../../../package_code/src/drawing_controller.dart';
 import '../../../../../package_code/src/drawing_bar/brush_preset_panel.dart';
 import '../../../../../package_code/src/drawing_bar/brush_presets.dart';
 import '../../../../../core/constants/app_colors.dart';
@@ -18,17 +21,37 @@ import '../../../../services/addHelper/ad_maniget.dart';
 import '../../../../services/addHelper/raster_idle.dart';
 import '../controllers/editor_controller.dart';
 import '../controllers/editor_providers.dart';
-import '../screens/export/make_movie_screen.dart';
+import '../screens/brush_studio_screen.dart';
 import '../../services/video_import_helper.dart';
 import '../screens/font_selection_screen.dart';
 import 'sticker_widgets/text_sticker_widget.dart';
 import 'sticker_widgets/shape_sticker_widget.dart';
 import 'auto_between_sheet.dart';
+import 'editor_bottom_bar.dart';
+import 'editor_tools_sheet.dart';
+import 'editor_view_layout.dart';
 
 class ToolbarPanel extends ConsumerStatefulWidget {
   final String? projectId;
 
-  const ToolbarPanel({super.key, required this.projectId});
+  /// True while the editor's tools are hidden: the bar becomes faint buttons.
+  final bool toolsHidden;
+  final VoidCallback? onToggleTools;
+  final VoidCallback? onOnionSettings;
+
+  /// Opens the colour picker with the colour [colorOf] returns.
+  final ValueChanged<Color>? onPickColor;
+  final Color Function(DrawConfig config)? colorOf;
+
+  const ToolbarPanel({
+    super.key,
+    required this.projectId,
+    this.toolsHidden = false,
+    this.onToggleTools,
+    this.onOnionSettings,
+    this.onPickColor,
+    this.colorOf,
+  });
 
   @override
   ConsumerState<ToolbarPanel> createState() => _ToolbarPanelState();
@@ -36,13 +59,65 @@ class ToolbarPanel extends ConsumerStatefulWidget {
 
 class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
   final ImagePicker _picker = ImagePicker();
-  final ScrollController _toolbarScrollController = ScrollController();
-  bool _isOpeningExport = false;
 
-  @override
-  void dispose() {
-    _toolbarScrollController.dispose();
-    super.dispose();
+  // The brush in use before another tool was picked, so Swap and the Brush
+  // button bring back the same brush (not always the plain one).
+  PaintContent? _lastBrush;
+  String? _lastBrushPresetId;
+  String? _lastBrushTipLabel;
+
+  static bool _isBrushContent(PaintContent content) =>
+      content is! Eraser &&
+      content is! Lasso &&
+      content is! FillContent &&
+      content is! EmptyContent &&
+      content is! Eyedropper &&
+      content is! BlurContent &&
+      content is! SmudgeContent;
+
+  void _rememberBrush(EditorController controller) {
+    final DrawingController drawing = controller.drawingController;
+    if (controller.activeCategory != 'Brush' ||
+        !_isBrushContent(drawing.currentContent)) {
+      return;
+    }
+    _lastBrush = drawing.currentContent;
+    _lastBrushPresetId = drawing.activeBrushPresetId;
+    _lastBrushTipLabel = drawing.activeTipLabel;
+  }
+
+  void _selectPlainBrush(EditorController controller) {
+    controller.activeCategory = 'Brush';
+    controller.drawingController.activeBrushPresetId = null;
+    controller.drawingController.setPaintContent(FreehandLine());
+    controller.drawingController.setStyle(
+      strokeWidth: controller.globalStrokeWidth,
+    );
+  }
+
+  void _selectLastBrush(EditorController controller) {
+    controller.isTextToolSelected = false;
+    final PaintContent? brush = _lastBrush;
+    if (brush == null) {
+      _selectPlainBrush(controller);
+      return;
+    }
+    controller.activeCategory = 'Brush';
+    controller.drawingController.activeBrushPresetId = _lastBrushPresetId;
+    controller.drawingController.activeTipLabel = _lastBrushTipLabel;
+    controller.drawingController.setPaintContent(brush);
+    controller.drawingController.setStyle(
+      strokeWidth: controller.globalStrokeWidth,
+    );
+  }
+
+  void _selectEraser(EditorController controller) {
+    controller.isTextToolSelected = false;
+    controller.drawingController.setPaintContent(Eraser());
+    controller.drawingController.setStyle(
+      strokeWidth: controller.globalStrokeWidth,
+    );
+    controller.activeCategory = 'Erase';
   }
 
   Future<ui.Image> _getFileImage(String path) async {
@@ -62,50 +137,28 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
     }
   }
 
-  Future<void> _showExportBottomSheet(WidgetRef ref) async {
-    if (_isOpeningExport) return;
-    _isOpeningExport = true;
-    try {
-      final controller = ref.read(editorControllerProvider(widget.projectId));
-      if (controller.activeSticker != null) {
-        controller.stampActiveSticker();
-      }
-      await AdManager.showExportInterstitialIfEnabled();
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => MakeMovieScreen(
-            canvases: controller.canvases,
-            globalBackground: controller.globalBackground,
-            initialMovieName: controller.projectName,
-            initialFormat: controller.exportType,
-            fps: controller.fps,
-            projectAspectRatio: controller.aspectRatio,
-            audioState: controller.audioState,
-          ),
-        ),
-      );
-    } finally {
-      _isOpeningExport = false;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(editorControllerProvider(widget.projectId));
     final activeSticker = controller.activeSticker;
+    _rememberBrush(controller);
 
     if (activeSticker is ActiveTextSticker) {
-      return _buildTextStickerToolbar(activeSticker, controller);
+      return _withColorAndLayers(
+        controller,
+        _buildTextStickerToolbar(activeSticker, controller),
+      );
     } else if (activeSticker is ActiveShapeSticker && activeSticker.isLasso) {
-      return _buildLassoStickerToolbar(activeSticker, controller);
+      return _withColorAndLayers(
+        controller,
+        _buildLassoStickerToolbar(activeSticker, controller),
+      );
     } else if (controller.currentSubMenu == 'brush') {
-      return _buildBrushSubMenu(controller);
+      return _withColorAndLayers(controller, _buildBrushSubMenu(controller));
     } else if (controller.currentSubMenu == 'shapes') {
-      return _buildShapesSubMenu(controller);
+      return _withColorAndLayers(controller, _buildShapesSubMenu(controller));
     } else {
-      return _buildBottomToolbar(controller);
+      return _buildMainBar(controller);
     }
   }
 
@@ -117,7 +170,7 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
     final bool canPaste = controller.canPasteLassoSelection;
 
     return Container(
-      height: 72,
+      height: EditorViewLayout.bottomBar,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade200, width: 1)),
@@ -269,73 +322,231 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
     );
   }
 
-  Widget _buildBottomToolbar(EditorController controller) {
-    return Container(
-      height: 72,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Colors.grey.shade200, width: 1)),
+  EditorBarItem _colorItem(Color color) => EditorBarItem(
+        id: 'color',
+        label: context.tr('color'),
+        iconBuilder: (_) => _colorIcon(color),
+        onTap: () => widget.onPickColor?.call(color),
+      );
+
+  EditorBarItem _layersItem(EditorController controller) => EditorBarItem(
+        id: 'layers',
+        label: context.tr('layers'),
+        isActive: controller.showLayerPanel,
+        badge: controller.drawingController.layers.isEmpty
+            ? 1
+            : controller.drawingController.layers.length,
+        iconBuilder: (Color c) => EditorToolIcon(
+          svgAsset: AssetConstants.layer_icon,
+          color: c,
+          size: 20,
+        ),
+        onTap: () => controller.showLayerPanel = !controller.showLayerPanel,
+      );
+
+  /// The lasso, text, shapes and brush bars replace the main bar; colour and
+  /// layers stay within reach at their end.
+  Widget _withColorAndLayers(EditorController controller, Widget bar) {
+    return Row(
+      children: [
+        Expanded(child: bar),
+        ListenableBuilder(
+          listenable: controller.drawingController,
+          builder: (context, _) => ValueListenableBuilder<DrawConfig>(
+            valueListenable: controller.drawingController.drawConfig,
+            builder: (context, config, _) => EditorBarSideButtons(
+              items: <EditorBarItem>[
+                _colorItem(widget.colorOf?.call(config) ?? config.color),
+                _layersItem(controller),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMainBar(EditorController controller) {
+    final List<EditorTool> tools = _tools(controller);
+    final EditorTool? otherTool = tools
+        .where((EditorTool t) => t.isSelected && t.id != 'Brush')
+        .firstOrNull;
+    final bool isBrush = controller.activeCategory == 'Brush';
+
+    return ListenableBuilder(
+      listenable: controller.drawingController,
+      builder: (context, _) => ValueListenableBuilder<DrawConfig>(
+        valueListenable: controller.drawingController.drawConfig,
+        builder: (context, config, _) {
+          final Color color =
+              widget.colorOf?.call(config) ?? config.color;
+          return EditorBottomBar(
+            ghost: widget.toolsHidden,
+            items: <EditorBarItem>[
+              EditorBarItem(
+                id: 'swap',
+                label: context.tr('swap'),
+                iconBuilder: (Color c) =>
+                    Icon(Icons.swap_horiz_rounded, size: 24, color: c),
+                onTap: () => isBrush
+                    ? _selectEraser(controller)
+                    : _selectLastBrush(controller),
+              ),
+              // Shows the tool in use, so it is never out of sight.
+              EditorBarItem(
+                id: 'tools',
+                label: otherTool?.label ?? context.tr('tools'),
+                isActive: otherTool != null,
+                isHighlighted: otherTool != null,
+                iconBuilder: (Color c) => otherTool == null
+                    ? Icon(Icons.grid_view_rounded, size: 22, color: c)
+                    : EditorToolIcon(
+                        svgAsset: otherTool.svgAsset,
+                        icon: otherTool.icon,
+                        color: c,
+                      ),
+                onTap: () => EditorToolsSheet.show(
+                  context,
+                  EditorToolsSheet.group(context, tools),
+                ),
+              ),
+              EditorBarItem(
+                id: 'brush',
+                label: context.tr('brush'),
+                isActive: isBrush,
+                isHighlighted: isBrush,
+                iconBuilder: (Color c) => EditorToolIcon(
+                  svgAsset: controller.drawingController.activeBrushPresetId !=
+                          null
+                      ? AssetConstants.brush_tips
+                      : AssetConstants.brush_icon,
+                  color: c,
+                ),
+                // First tap picks the brush, a second one opens all brushes.
+                onTap: () => isBrush
+                    ? BrushStudioScreen.open(
+                        context,
+                        drawingController: controller.drawingController,
+                        editorController: controller,
+                      )
+                    : _selectLastBrush(controller),
+              ),
+              _colorItem(color),
+              EditorBarItem(
+                id: 'onion',
+                label: context.tr('onion'),
+                isActive: controller.isOnionEnabled,
+                iconBuilder: (Color c) => CustomPaint(
+                  size: const Size(24, 24),
+                  painter: _OnionIconPainter(
+                    c,
+                    isOn: controller.isOnionEnabled,
+                  ),
+                ),
+                onTap: () => _toggleOnion(controller),
+                onLongPress: widget.onOnionSettings,
+              ),
+              _layersItem(controller),
+              EditorBarItem(
+                id: 'hide',
+                label: context.tr(widget.toolsHidden ? 'show' : 'hide'),
+                iconBuilder: (Color c) => Icon(
+                  widget.toolsHidden
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 26,
+                  color: c,
+                ),
+                onTap: () => widget.onToggleTools?.call(),
+              ),
+            ],
+          );
+        },
       ),
-      child: Row(
+    );
+  }
+
+  Widget _colorIcon(Color color) => Stack(
+        alignment: Alignment.center,
         children: [
-          const SizedBox(width: 16),
-          _bottomToolbarCategoryItem(
-            label: context.tr('export'),
-            svgAsset: AssetConstants.export_icon,
-            onTap: () => _showExportBottomSheet(ref),
-            isSelected: false,
+          SvgPicture.asset(
+            AssetConstants.color_picker_icon,
+            width: 24,
+            height: 24,
           ),
           Container(
-            height: 36,
-            width: 1,
-            color: Colors.grey.shade300,
-            margin: const EdgeInsets.symmetric(horizontal: 8),
+            width: 11,
+            height: 11,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 1.0),
+              shape: BoxShape.circle,
+            ),
           ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final bool isTablet = MediaQuery.of(context).size.shortestSide >= 600;
-                return SingleChildScrollView(
-                  key: const PageStorageKey('bottom_toolbar_categories_scroll'),
-                  controller: _toolbarScrollController,
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                    child: Row(
-                      mainAxisAlignment: isTablet ? MainAxisAlignment.spaceEvenly : MainAxisAlignment.start,
-                      children: [
-                        _bottomToolbarCategoryItem(
-                          label: context.tr('brush'),
-                          svgAsset: AssetConstants.brush_icon,
-                          isSelected: controller.activeCategory == 'Brush',
-                          onTap: () {
-                            controller.activeCategory = 'Brush';
-                            controller.drawingController.activeBrushPresetId = null;
-                            controller.drawingController.setPaintContent(
-                              FreehandLine(),
-                            );
-                      controller.drawingController.setStyle(
-                        strokeWidth: controller.globalStrokeWidth,
-                      );
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('eraser'),
-                    svgAsset: AssetConstants.erase_icon,
-                    isSelected: controller.activeCategory == 'Erase',
-                    onTap: () {
-                      controller.drawingController.setPaintContent(Eraser());
-                      controller.drawingController.setStyle(
-                        strokeWidth: controller.globalStrokeWidth,
-                      );
-                      controller.activeCategory = 'Erase';
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('fill'),
-                    svgAsset: AssetConstants.paint_icon,
-                    isSelected: controller.activeCategory == 'Paint',
-                    onTap: () {
+        ],
+      );
+
+  void _toggleOnion(EditorController controller) {
+    final bool on = !controller.isOnionEnabled;
+    HapticFeedback.selectionClick();
+    controller.updateOnion(enabled: on);
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(context.tr(on ? 'onionOn' : 'onionOff')),
+        duration: const Duration(seconds: 2),
+        persist: false,
+        behavior: SnackBarBehavior.floating,
+        // Above the bars, so the button can be tapped again straight away.
+        margin: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          (widget.toolsHidden
+                  ? EditorViewLayout.bottomBar
+                  : EditorViewLayout.bottomInset) +
+              8,
+        ),
+        action: widget.onOnionSettings == null
+            ? null
+            : SnackBarAction(
+                label: context.tr('edit'),
+                textColor: ColorConstants.accent,
+                onPressed: widget.onOnionSettings!,
+              ),
+      ),
+    );
+  }
+
+  /// Every tool of the editor. Choosing one from the tools sheet runs [onTap].
+  List<EditorTool> _tools(EditorController controller) {
+    final String active = controller.activeCategory;
+    VoidCallback run(VoidCallback action) => () {
+          if (!mounted) return;
+          controller.isTextToolSelected = false;
+          action();
+        };
+    return <EditorTool>[
+      EditorTool(
+        id: 'Brush',
+        label: context.tr('brush'),
+        svgAsset: AssetConstants.brush_icon,
+        isSelected: active == 'Brush',
+        onTap: run(() => _selectPlainBrush(controller)),
+      ),
+      EditorTool(
+        id: 'Erase',
+        label: context.tr('eraser'),
+        svgAsset: AssetConstants.erase_icon,
+        isSelected: active == 'Erase',
+        onTap: run(() => _selectEraser(controller)),
+      ),
+      EditorTool(
+        id: 'Paint',
+        label: context.tr('fill'),
+        svgAsset: AssetConstants.paint_icon,
+        isSelected: active == 'Paint',
+        onTap: run(() {
                       controller.drawingController.setPaintContent(
                         FillContent(),
                       );
@@ -343,70 +554,74 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                         strokeWidth: controller.globalStrokeWidth,
                       );
                       controller.activeCategory = 'Paint';
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('autoBetween'),
-                    icon: Icons.auto_awesome_motion_rounded,
-                    isSelected: false,
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'AutoBetween',
+        label: context.tr('autoBetween'),
+        icon: Icons.auto_awesome_motion_rounded,
+        isSelected: false,
+        onTap: run(() {
                       AutoBetweenSheet.show(
                         context,
                         controller,
                         initialFrameIndex: controller.currentIndex,
                       );
-                    },
-                  ),
-
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('select'),
-                    svgAsset: AssetConstants.select_icon,
-                    isSelected: controller.activeCategory == 'Select',
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'Select',
+        label: context.tr('select'),
+        svgAsset: AssetConstants.select_icon,
+        isSelected: active == 'Select',
+        onTap: run(() {
                       if (controller.activeSticker != null) {
                         controller.stampActiveSticker();
                       }
                       controller.activeCategory = 'Select';
                       controller.drawingController.setPaintContent(EmptyContent());
-                    },
-                  ),
-
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('lasso'),
-                    svgAsset: AssetConstants.lesso_icon,
-                    isSelected: controller.activeCategory == 'Lasso',
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'Lasso',
+        label: context.tr('lasso'),
+        svgAsset: AssetConstants.lesso_icon,
+        isSelected: active == 'Lasso',
+        onTap: run(() {
                       controller.drawingController.setPaintContent(Lasso());
                       controller.drawingController.setStyle(
                         strokeWidth: controller.globalStrokeWidth,
                       );
                       controller.activeCategory = 'Lasso';
-                    },
-                  ),
-
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('eyedropper'),
-                    svgAsset: AssetConstants.eyedropper,
-                    isSelected: controller.activeCategory == 'Eyedropper',
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'Eyedropper',
+        label: context.tr('eyedropper'),
+        svgAsset: AssetConstants.eyedropper,
+        isSelected: active == 'Eyedropper',
+        onTap: run(() {
                       controller.drawingController.setPaintContent(
                         Eyedropper(),
                       );
                       controller.activeCategory = 'Eyedropper';
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('importMedia'),
-                    svgAsset: AssetConstants.import_icon,
-                    isSelected: controller.activeCategory == 'Import' || controller.activeCategory == 'Assets',
-                    onTap: () => _showImportBottomSheet(context, controller),
-                  ),
-
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('text'),
-                    svgAsset: AssetConstants.text_icon,
-                    isSelected: controller.isTextToolSelected,
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'Import',
+        label: context.tr('importMedia'),
+        svgAsset: AssetConstants.import_icon,
+        isSelected: active == 'Import' || active == 'Assets',
+        onTap: run(() => _showImportBottomSheet(context, controller)),
+      ),
+      EditorTool(
+        id: 'Text',
+        label: context.tr('text'),
+        svgAsset: AssetConstants.text_icon,
+        isSelected: controller.isTextToolSelected,
+        onTap: () {
+          if (!mounted) return;
+          (() {
                       if (controller.drawingController.isCurrentLayerLocked) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
@@ -426,23 +641,26 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                       } else {
                         controller.activeCategory = 'Brush';
                       }
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('shapes'),
-                    svgAsset: AssetConstants.shapes_icon,
-                    isSelected: controller.activeCategory == 'Shapes',
-                    onTap: () {
+                    })();
+        },
+      ),
+      EditorTool(
+        id: 'Shapes',
+        label: context.tr('shapes'),
+        svgAsset: AssetConstants.shapes_icon,
+        isSelected: active == 'Shapes',
+        onTap: run(() {
                       controller.currentSubMenu = 'shapes';
                       controller.activeCategory = 'Shapes';
                       controller.selectShape(controller.selectedShape);
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('blur'),
-                    svgAsset: AssetConstants.blur_icon,
-                    isSelected: controller.activeCategory == 'Blur',
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'Blur',
+        label: context.tr('blur'),
+        svgAsset: AssetConstants.blur_icon,
+        isSelected: active == 'Blur',
+        onTap: run(() {
                       if (controller.activeSticker != null) {
                         controller.stampActiveSticker();
                       }
@@ -456,13 +674,14 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                       controller.activeCategory = 'Blur';
                       controller.currentSubMenu = 'none';
                       controller.drawingController.prepareSnapshot();
-                    },
-                  ),
-                  _bottomToolbarCategoryItem(
-                    label: context.tr('smudge'),
-                    svgAsset: AssetConstants.smudge_icon,
-                    isSelected: controller.activeCategory == 'Smudge',
-                    onTap: () {
+                    }),
+      ),
+      EditorTool(
+        id: 'Smudge',
+        label: context.tr('smudge'),
+        svgAsset: AssetConstants.smudge_icon,
+        isSelected: active == 'Smudge',
+        onTap: run(() {
                       if (controller.activeSticker != null) {
                         controller.stampActiveSticker();
                       }
@@ -476,86 +695,14 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
                       controller.activeCategory = 'Smudge';
                       controller.currentSubMenu = 'none';
                       controller.drawingController.prepareSnapshot();
-                    },
-                  ),
-                  const SizedBox(width: 16),
-                ],
-              ),
-            ),
-          );
-        },
+                    }),
       ),
-    ),
-  ],
-),
-    );
-  }
-
-  Widget _bottomToolbarCategoryItem({
-    required String label,
-    IconData? icon,
-    String? svgAsset,
-    required VoidCallback onTap,
-    bool isSelected = false,
-  }) {
-    final Color displayColor = isSelected
-        ? ColorConstants.accent
-        : (label == context.tr('export') ? const Color(0xFF334155) : const Color(0xFF64748B));
-    final controller = ref.read(editorControllerProvider(widget.projectId));
-    return GestureDetector(
-      onTap: () {
-        if (label != context.tr('text')) {
-          controller.isTextToolSelected = false;
-        }
-        onTap();
-      },
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 54),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-        margin: const EdgeInsets.symmetric(horizontal: 2),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? ColorConstants.accent.withValues(alpha: 0.09)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (svgAsset != null)
-              SvgPicture.asset(
-                svgAsset,
-                width: 22,
-                height: 22,
-                colorFilter: ColorFilter.mode(displayColor, BlendMode.srcIn),
-              )
-            else if (icon != null)
-              Icon(icon, color: displayColor, size: 22),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                color: displayColor,
-                fontSize: 11.5,
-                fontWeight: isSelected || label == context.tr('export')
-                    ? FontWeight.w700
-                    : FontWeight.w500,
-                letterSpacing: -0.1,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
+    ];
   }
 
   Widget _buildBrushSubMenu(EditorController controller) {
     return Container(
-      height: 72,
+      height: EditorViewLayout.bottomBar,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade200, width: 1)),
@@ -671,7 +818,7 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
 
   Widget _buildShapesSubMenu(EditorController controller) {
     return Container(
-      height: 72,
+      height: EditorViewLayout.bottomBar,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade200, width: 1)),
@@ -825,7 +972,7 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
     EditorController controller,
   ) {
     return Container(
-      height: 72,
+      height: EditorViewLayout.bottomBar,
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Colors.grey.shade200, width: 1)),
@@ -1583,4 +1730,37 @@ class _ToolbarPanelState extends ConsumerState<ToolbarPanel> {
       ),
     );
   }
+}
+
+/// Two overlapping circles: the previous frame (dashed) behind this one.
+class _OnionIconPainter extends CustomPainter {
+  const _OnionIconPainter(this.color, {required this.isOn});
+
+  final Color color;
+  final bool isOn;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+    final double r = size.width * 0.29;
+    final Offset back = Offset(size.width * 0.35, size.height / 2);
+    final Offset front = Offset(size.width * 0.65, size.height / 2);
+    if (isOn) {
+      canvas.drawCircle(front, r, Paint()..color = color.withValues(alpha: 0.2));
+    }
+    final Rect circle = Rect.fromCircle(center: back, radius: r);
+    const int dashes = 9;
+    const double step = 2 * math.pi / dashes;
+    for (int i = 0; i < dashes; i++) {
+      canvas.drawArc(circle, i * step, step * 0.55, false, line);
+    }
+    canvas.drawCircle(front, r, line);
+  }
+
+  @override
+  bool shouldRepaint(_OnionIconPainter old) =>
+      old.color != color || old.isOn != isOn;
 }

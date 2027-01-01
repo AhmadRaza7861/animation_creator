@@ -654,10 +654,10 @@ void main() {
       expect(bytes!.length, greaterThan(100));
     });
 
-    testWidgets('ToolbarPanel displays Auto Between immediately after Fill tool', (
+    testWidgets('Auto Between is in the Tools sheet with the other tools', (
       WidgetTester tester,
     ) async {
-      await tester.binding.setSurfaceSize(const Size(900, 300));
+      await tester.binding.setSurfaceSize(const Size(400, 700));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(
@@ -673,21 +673,11 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.tap(find.text('Tools'));
+      await tester.pumpAndSettle();
 
-      final Finder fillFinder = find.text('Fill');
-      final Finder autoBetweenFinder = find.text('Auto Between');
-      final Finder selectFinder = find.text('Select');
-
-      expect(fillFinder, findsOneWidget);
-      expect(autoBetweenFinder, findsOneWidget);
-      expect(selectFinder, findsOneWidget);
-
-      final double fillX = tester.getCenter(fillFinder).dx;
-      final double autoBetweenX = tester.getCenter(autoBetweenFinder).dx;
-      final double selectX = tester.getCenter(selectFinder).dx;
-
-      expect(autoBetweenX, greaterThan(fillX));
-      expect(selectX, greaterThan(autoBetweenX));
+      expect(find.text('Fill'), findsOneWidget);
+      expect(find.text('Auto Between'), findsOneWidget);
     });
   });
 }

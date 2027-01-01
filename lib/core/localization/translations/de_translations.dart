@@ -1247,4 +1247,11 @@ const Map<String, String> deTranslations = {
   'stab_strong': 'Stark',
   'previewSoundOn': 'Ton an',
   'previewSoundOff': 'Ton aus',
+  'tools': 'Werkzeuge',
+  'swap': 'Wechseln',
+  'hide': 'Ausblenden',
+  'show': 'Einblenden',
+  'onionOn': 'Zwiebelschicht an',
+  'onionOff': 'Zwiebelschicht aus',
+  'toolsSelectAnimate': 'Auswählen und animieren',
 };

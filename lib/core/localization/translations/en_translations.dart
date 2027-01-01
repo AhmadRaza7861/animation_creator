@@ -1247,4 +1247,11 @@ const Map<String, String> enTranslations = {
   'stab_strong': 'Strong',
   'previewSoundOn': 'Sound on',
   'previewSoundOff': 'Sound off',
+  'tools': 'Tools',
+  'swap': 'Swap',
+  'hide': 'Hide',
+  'show': 'Show',
+  'onionOn': 'Onion skin on',
+  'onionOff': 'Onion skin off',
+  'toolsSelectAnimate': 'Select & animate',
 };

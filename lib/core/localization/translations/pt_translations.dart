@@ -1247,4 +1247,11 @@ const Map<String, String> ptTranslations = {
   'stab_strong': 'Forte',
   'previewSoundOn': 'Som ligado',
   'previewSoundOff': 'Som desligado',
+  'tools': 'Ferramentas',
+  'swap': 'Trocar',
+  'hide': 'Ocultar',
+  'show': 'Mostrar',
+  'onionOn': 'Papel cebola ativado',
+  'onionOff': 'Papel cebola desativado',
+  'toolsSelectAnimate': 'Selecionar e animar',
 };

@@ -32,6 +32,9 @@ class CanvasSelector extends StatefulWidget {
   final void Function(int oldIndex, int newIndex) onReorder;
   final CanvasBackground? globalBackground;
   final int? layerCount;
+
+  /// The editor shows Layers in its bottom bar instead.
+  final bool showLayersButton;
   final DrawingController? drawingController;
   final VoidCallback? onOpenAudioStudio;
   final int? audioClipCount;
@@ -68,6 +71,7 @@ class CanvasSelector extends StatefulWidget {
     required this.onReorder,
     this.globalBackground,
     this.layerCount,
+    this.showLayersButton = true,
     this.drawingController,
     this.onOpenAudioStudio,
     this.audioClipCount,
@@ -742,6 +746,7 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
         mainAxisSize: MainAxisSize.min,
         children: [
           // 1. Layers Button
+          if (widget.showLayersButton) ...[
           Tooltip(
             message: '${context.tr('layers')} ($layerCount)',
             child: InkWell(
@@ -801,6 +806,7 @@ class _CanvasSelectorState extends State<CanvasSelector> with SingleTickerProvid
             height: 20,
             color: Colors.black.withValues(alpha: 0.07),
           ),
+          ],
 
           // 2. Audio Studio Button
           if (widget.onOpenAudioStudio != null) ...[

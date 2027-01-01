@@ -323,11 +323,16 @@ void main() {
       await tester.pumpAndSettle();
 
       // Regular sticker does NOT override the bottom toolbar
-      expect(find.text('Export'), findsOneWidget);
+      // The fixed bar; every other tool is in the Tools sheet.
+      expect(find.text('Tools'), findsOneWidget);
       expect(find.text('Brush'), findsOneWidget);
+      await tester.tap(find.text('Tools'));
+      await tester.pumpAndSettle();
       expect(find.text('Eraser'), findsOneWidget);
       expect(find.text('Fill'), findsOneWidget);
       expect(find.text('Lasso'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
 
       // 2. Lasso selection: should show Lasso transformation suite
       final lassoSticker = ActiveShapeSticker(
@@ -367,7 +372,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.check_rounded));
       await tester.pumpAndSettle();
       expect(controller.activeSticker, isNull);
-      expect(find.text('Export'), findsOneWidget);
+      expect(find.text('Tools'), findsOneWidget);
 
       // 3. Text sticker: should show Text sub-menu with back button and full toolset
       final textSticker = ActiveTextSticker(
@@ -397,7 +402,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
       await tester.pumpAndSettle();
       expect(controller.activeSticker, isNull);
-      expect(find.text('Export'), findsOneWidget);
+      expect(find.text('Tools'), findsOneWidget);
     });
 
     testWidgets('TextStickerWidget renders on canvas without duplicate floating micro-pill', (tester) async {

@@ -1247,4 +1247,11 @@ const Map<String, String> zhTranslations = {
   'stab_strong': '强',
   'previewSoundOn': '声音开启',
   'previewSoundOff': '声音关闭',
+  'tools': '工具',
+  'swap': '切换',
+  'hide': '隐藏',
+  'show': '显示',
+  'onionOn': '洋葱皮已开启',
+  'onionOff': '洋葱皮已关闭',
+  'toolsSelectAnimate': '选择与动画',
 };

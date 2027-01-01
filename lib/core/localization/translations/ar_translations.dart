@@ -1247,4 +1247,11 @@ const Map<String, String> arTranslations = {
   'stab_strong': 'قوي',
   'previewSoundOn': 'الصوت مفعّل',
   'previewSoundOff': 'الصوت مكتوم',
+  'tools': 'الأدوات',
+  'swap': 'تبديل',
+  'hide': 'إخفاء',
+  'show': 'إظهار',
+  'onionOn': 'تم تشغيل قشرة البصل',
+  'onionOff': 'تم إيقاف قشرة البصل',
+  'toolsSelectAnimate': 'التحديد والتحريك',
 };

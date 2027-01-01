@@ -21,6 +21,10 @@ import '../widgets/canvas_area.dart';
 import '../widgets/timeline_panel.dart';
 import '../widgets/toolbar_panel.dart';
 import '../widgets/layer_panel.dart';
+import '../widgets/editor_bottom_bar.dart';
+import '../widgets/editor_view_layout.dart';
+import '../widgets/export_launcher.dart';
+import '../widgets/quick_slider.dart';
 import '../widgets/sticker_widgets/text_sticker_widget.dart';
 import '../widgets/sticker_widgets/shape_sticker_widget.dart';
 import '../widgets/sticker_widgets/straight_line_sticker_widget.dart';
@@ -118,8 +122,61 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     } catch (_) {}
   }
 
+  // One-button hide: more room to draw. Always starts with the tools visible.
+  bool _toolsHidden = false;
+  final MenuController _sizeMenuController = MenuController();
+  // Resting view (whole canvas between the bars) the view returns to.
+  Matrix4? _homeView;
+  bool _animateToNextHome = false;
+
+  bool _isHomeView(Matrix4 view) =>
+      EditorViewLayout.sameView(view, _homeView ?? Matrix4.identity());
+
+  void _setToolsHidden(bool hidden) {
+    if (_toolsHidden == hidden) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _toolsHidden = hidden;
+      _animateToNextHome = true;
+    });
+  }
+
+  /// Keeps the whole canvas in the free area when the bars or the canvas shape
+  /// change. A view the user has zoomed or moved is left exactly as it is.
+  void _syncHomeView(Size box, double aspectRatio) {
+    if (box.isEmpty) return;
+    final Matrix4 home = EditorViewLayout.homeView(
+      box,
+      aspectRatio,
+      toolsHidden: _toolsHidden,
+    );
+    final Matrix4? previous = _homeView;
+    if (previous == null) {
+      _homeView = home;
+      _transformationController.value = home;
+      return;
+    }
+    final bool animate = _animateToNextHome;
+    _animateToNextHome = false;
+    if (EditorViewLayout.sameView(previous, home)) return;
+    final bool untouched = _resetViewAnim.isAnimating ||
+        EditorViewLayout.sameView(_transformationController.value, previous);
+    _homeView = home;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!untouched) {
+        setState(() {}); // the "reset view" button may have to appear
+      } else if (animate) {
+        _resetBoard();
+      } else {
+        _resetViewAnim.stop();
+        _transformationController.value = home;
+      }
+    });
+  }
+
   void _resetBoard() {
-    if (_transformationController.value.isIdentity()) return;
+    if (_isHomeView(_transformationController.value)) return;
     _resetViewFrom = _transformationController.value.clone();
     _resetViewAnim.forward(from: 0.0);
   }
@@ -127,14 +184,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   void _onResetViewTick() {
     final Matrix4? from = _resetViewFrom;
     if (from == null) return;
+    final Matrix4 home = _homeView ?? Matrix4.identity();
     if (_resetViewAnim.isCompleted) {
       _resetViewFrom = null;
-      _transformationController.value = Matrix4.identity();
+      _transformationController.value = home;
       return;
     }
     final double t = Curves.easeOutCubic.transform(_resetViewAnim.value);
     _transformationController.value =
-        BoardViewMath.lerp(from, Matrix4.identity(), t);
+        BoardViewMath.lerp(from, home, t);
   }
 
   void _openColorPicker(Color currentColor, EditorController controller) {
@@ -1311,19 +1369,358 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (_sizeMenuController.isOpen) {
+          _sizeMenuController.close();
+          return;
+        }
+        if (_toolsHidden) {
+          _setToolsHidden(false);
+          return;
+        }
         await _handleBack(context, controller);
       },
       child: Scaffold(
-        appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(kToolbarHeight),
+        // The bars lie over the canvas instead of resizing it: strokes are
+        // stored in canvas pixels, so its size must never change.
+        resizeToAvoidBottomInset: false,
+        body: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: CustomAppBarTheme.lightSystemUiOverlayStyle,
           child: SafeArea(
-            child: Container(
-              height: kToolbarHeight,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                color: ColorConstants.border_color,
-                //   border: Border(bottom: BorderSide(color: Color(0xFFE5E5EA), width: 0.5)),
+            maintainBottomViewPadding: true,
+            child: LayoutBuilder(
+              builder: (context, constraints) =>
+                  _buildEditor(context, controller, constraints.biggest),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditor(
+    BuildContext context,
+    EditorController controller,
+    Size box,
+  ) {
+    _syncHomeView(box, controller.aspectRatio);
+    const Duration slide = Duration(milliseconds: 220);
+    final bool audioOpen = controller.isAudioStudioOpen;
+    final bool showSliders = !_toolsHidden &&
+        !audioOpen &&
+        !_toolsWithoutSliders.contains(controller.activeCategory) &&
+        controller.activeSticker is! ActiveTextSticker;
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) {
+              if (controller.fastScrollNotifier.value.isVisible) {
+                controller.fastScrollNotifier.value =
+                    controller.fastScrollNotifier.value.copyWith(
+                  isVisible: false,
+                );
+              }
+            },
+            child: ColoredBox(
+              color: ColorConstants.selected_type,
+              child: CanvasArea(
+                projectId: widget.projectId,
+                transformationController: _transformationController,
+                designSize: EditorViewLayout.designSize(box),
+                topInset: EditorViewLayout.topBar,
               ),
+            ),
+          ),
+        ),
+        AnimatedPositioned(
+          duration: slide,
+          curve: Curves.easeOutCubic,
+          left: 0,
+          right: 0,
+          top: _toolsHidden ? -EditorViewLayout.topBar : 0,
+          child: ExcludeSemantics(
+            excluding: _toolsHidden,
+            child: _buildTopBar(controller),
+          ),
+        ),
+        if (_toolsHidden)
+          PositionedDirectional(
+            top: 4,
+            start: 6,
+            child: _buildGhostTopButtons(controller),
+          ),
+        if (showSliders)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: EditorViewLayout.frameStrip + EditorViewLayout.bottomBar,
+            child: _buildQuickSliders(controller),
+          ),
+        Positioned(
+          key: const ValueKey<String>('editor_bottom_bar'),
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: ToolbarPanel(
+            projectId: widget.projectId,
+            toolsHidden: _toolsHidden,
+            onToggleTools: () => _setToolsHidden(!_toolsHidden),
+            onOnionSettings: () =>
+                _showOnionSettingsSheet(this.context, controller),
+            onPickColor: (Color color) => _openColorPicker(color, controller),
+            colorOf: (DrawConfig config) => _activeColor(controller, config),
+          ),
+        ),
+        // The audio studio is taller and covers the bottom bar.
+        AnimatedPositioned(
+          key: const ValueKey<String>('editor_frame_strip'),
+          duration: slide,
+          curve: Curves.easeOutCubic,
+          left: 0,
+          right: 0,
+          bottom: audioOpen
+              ? 0
+              : _toolsHidden
+                  ? -EditorViewLayout.frameStrip
+                  : EditorViewLayout.bottomBar,
+          child: ExcludeSemantics(
+            excluding: _toolsHidden,
+            child: TimelinePanel(projectId: widget.projectId),
+          ),
+        ),
+        // Floating panels, in the area below the top bar.
+        Positioned.fill(
+          top: _toolsHidden ? 0 : EditorViewLayout.topBar,
+          child: Stack(
+              children: [
+                // Floating Fast-Scroll Frame Counter Overlay (matches reference design)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: EditorViewLayout.bottomInset + 38.0,
+                  child: Center(
+                    child: FastScrollCounterOverlay(
+                      notifier: controller.fastScrollNotifier,
+                    ),
+                  ),
+                ),
+                if (!_toolsHidden && controller.activeCategory == 'Brush')
+                  Positioned(
+                    left:
+                        (_brushPanelPosition?.dx ??
+                                (MediaQuery.of(context).size.width -
+                                    44.0 -
+                                    16.0))
+                            .clamp(
+                              2.0,
+                              (MediaQuery.of(context).size.width - 44.0 - 2.0)
+                                  .clamp(2.0, 4000.0),
+                            ),
+                    top: (_brushPanelPosition?.dy ?? 12.0).clamp(
+                      0.0,
+                      (MediaQuery.of(context).size.height - 140.0).clamp(
+                        0.0,
+                        4000.0,
+                      ),
+                    ),
+                    child: _buildRightVerticalPanel(controller),
+                  ),
+                if (!_toolsHidden &&
+                    controller.activeCategory == 'Brush' &&
+                    _isRulerMenuExpanded &&
+                    controller.drawingController.rulerConfig.value.type !=
+                        RulerType.none)
+                  if (_rulerBarPosition == null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: EditorViewLayout.bottomInset + 3.0,
+                      child: Center(
+                        child: _buildHorizontalRulerBar(controller),
+                      ),
+                    )
+                  else
+                    Positioned(
+                      left: _rulerBarPosition!.dx.clamp(
+                        8.0,
+                        MediaQuery.of(context).size.width -
+                            (_isRulerBarCollapsed ? 110.0 : 328.0) -
+                            8.0,
+                      ),
+                      top: _rulerBarPosition!.dy.clamp(
+                        10.0,
+                        MediaQuery.of(context).size.height -
+                            MediaQuery.of(context).padding.top -
+                            50.0 -
+                            MediaQuery.of(context).padding.bottom -
+                            140.0,
+                      ),
+                      child: _buildHorizontalRulerBar(controller),
+                    ),
+                if (controller.showLayerPanel)
+                  Positioned.fill(
+                    child: CustomSingleChildLayout(
+                    delegate: FloatingPanelLayout(
+                      position: Offset(
+                        controller.layersPanelPosition?.dx ??
+                            (MediaQuery.of(context).size.width - 250 - 16),
+                        controller.layersPanelPosition?.dy ??
+                            (MediaQuery.of(context).size.height - 480),
+                      ),
+                      bottomInset: _toolsHidden
+                          ? EditorViewLayout.bottomBar
+                          : EditorViewLayout.frameStrip +
+                              EditorViewLayout.bottomBar,
+                    ),
+                    child: LayerPanel(
+                      controller: controller.drawingController,
+                      onClose: () {
+                        controller.showLayerPanel = false;
+                      },
+                      onHeaderDrag: (details) {
+                        final double currentX =
+                            controller.layersPanelPosition?.dx ??
+                            (MediaQuery.of(context).size.width - 250 - 16);
+                        final double currentY =
+                            controller.layersPanelPosition?.dy ??
+                            (MediaQuery.of(context).size.height - 480);
+
+                        final double newX = (currentX + details.delta.dx).clamp(
+                          0.0,
+                          MediaQuery.of(context).size.width - 250,
+                        );
+                        final double newY = (currentY + details.delta.dy).clamp(
+                          MediaQuery.of(context).padding.top,
+                          MediaQuery.of(context).size.height - 180,
+                        );
+
+                        controller.layersPanelPosition = Offset(newX, newY);
+                      },
+                    ),
+                    ),
+                  ),
+                if (!_toolsHidden &&
+                    controller.activeCategory == 'Lasso' &&
+                    controller.activeSticker == null &&
+                    controller.canPasteLassoSelection)
+                  Positioned(
+                    bottom: EditorViewLayout.bottomInset - 32.0,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(
+                            color: const Color(
+                              0xFFFF9318,
+                            ).withValues(alpha: 0.6),
+                            width: 1.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.12),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                borderRadius: const BorderRadius.horizontal(
+                                  left: Radius.circular(24),
+                                ),
+                                onTap: () async {
+                                  final ok = await controller
+                                      .pasteLassoSelection();
+                                  if (ok && context.mounted) {
+                                    Fluttertoast.showToast(
+                                      msg: context.tr('selectionPasted'),
+                                      backgroundColor: const Color(0xFFFF9318),
+                                      textColor: Colors.white,
+                                      toastLength: Toast.LENGTH_SHORT,
+                                    );
+                                  }
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 14,
+                                    right: 10,
+                                    top: 8,
+                                    bottom: 8,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.paste_rounded,
+                                        size: 18,
+                                        color: Color(0xFFFF9318),
+                                      ),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        context.tr('paste'),
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF1E293B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                height: 18,
+                                width: 1,
+                                color: Colors.grey.withValues(alpha: 0.3),
+                              ),
+                              InkWell(
+                                borderRadius: const BorderRadius.horizontal(
+                                  right: Radius.circular(24),
+                                ),
+                                onTap: () {
+                                  controller.clearLassoClipboard();
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.only(
+                                    left: 8,
+                                    right: 12,
+                                    top: 8,
+                                    bottom: 8,
+                                  ),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTopBar(EditorController controller) {
+    return Container(
+              height: EditorViewLayout.topBar,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              color: ColorConstants.border_color,
               child: Row(
                 children: [
                   AppBackButton(
@@ -1335,102 +1732,204 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     borderRadius: 10,
                     onPressed: () => _handleBack(context, controller),
                   ),
-                  ValueListenableBuilder<DrawConfig>(
-                    valueListenable: controller.drawingController.drawConfig,
-                    builder: (context, config, child) {
-                      final bool isTextActive =
-                          controller.activeSticker is ActiveTextSticker ||
-                          controller.isTextToolSelected ||
-                          controller.activeCategory == 'Text';
+                  const Spacer(),
 
-                      final bool hasActiveSticker =
-                          controller.activeSticker != null;
-
-                      final showColor =
-                          isTextActive ||
-                          hasActiveSticker ||
-                          (config.contentType != Eraser &&
-                              config.contentType != Lasso &&
-                              config.contentType != BlurContent &&
-                              config.contentType != SmudgeContent);
-
-                      if (!showColor) return const SizedBox.shrink();
-
-                      Color activeColor = config.color;
-                      if (controller.activeSticker is ActiveTextSticker) {
-                        activeColor =
-                            (controller.activeSticker as ActiveTextSticker)
-                                .color;
-                      } else if (controller.activeSticker
-                          is ActiveShapeSticker) {
-                        activeColor =
-                            (controller.activeSticker as ActiveShapeSticker)
-                                .content
-                                .paint
-                                .color;
-                      } else if (controller.activeSticker
-                          is ActiveStraightLineSticker) {
-                        activeColor =
-                            (controller.activeSticker
-                                    as ActiveStraightLineSticker)
-                                .paint
-                                .color;
-                      } else if (controller.activeSticker
-                          is ActiveFreehandLineSticker) {
-                        activeColor =
-                            (controller.activeSticker
-                                    as ActiveFreehandLineSticker)
-                                .content
-                                .paint
-                                .color;
+                  _buildUndoRedo(controller),
+                  ValueListenableBuilder<Matrix4>(
+                    valueListenable: _transformationController,
+                    builder: (context, matrix, child) {
+                      final bool isTransformed = !_isHomeView(matrix);
+                      if (!isTransformed) {
+                        return const SizedBox.shrink();
                       }
-
-                      return GestureDetector(
-                        onTap: () => _openColorPicker(activeColor, controller),
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          margin: const EdgeInsetsDirectional.only(start: 4),
-                          alignment: Alignment.center,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              SvgPicture.asset(
-                                AssetConstants.color_picker_icon,
-                                width: 28,
-                                height: 28,
-                                fit: BoxFit.contain,
-                              ),
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(
-                                  color: activeColor.withValues(alpha: 1.0),
-                                  shape: BoxShape.circle,
-                                  // border: Border.all(color: Colors.white, width: 1.5),
-                                  // boxShadow: const [
-                                  //   BoxShadow(
-                                  //     color: Colors.black26,
-                                  //     blurRadius: 1.5,
-                                  //     offset: Offset(0, 0.5),
-                                  //   ),
-                                  // ],
-                                ),
-                              ),
-                            ],
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: SvgPicture.asset(
+                              AssetConstants.expander_icon,
+                              width: 20,
+                              height: 20,
+                            ),
+                            padding: const EdgeInsets.all(6),
+                            constraints: const BoxConstraints(
+                              minWidth: 36,
+                              minHeight: 36,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _resetBoard,
+                            tooltip: 'Reset Zoom / Position',
                           ),
-                        ),
+                        ],
                       );
                     },
                   ),
-                  const SizedBox(width: 8),
-                  ValueListenableBuilder<DrawConfig>(
+                  IconButton(
+                    key: const ValueKey<String>('editor_export'),
+                    icon: SvgPicture.asset(
+                      AssetConstants.export_icon,
+                      width: 20,
+                      height: 20,
+                      colorFilter: const ColorFilter.mode(
+                        Color(0xFF334155),
+                        BlendMode.srcIn,
+                      ),
+                    ),
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: context.tr('export'),
+                    onPressed: () => _openExport(controller),
+                  ),
+                  IconButton(
+                    icon: SvgPicture.asset(
+                      AssetConstants.save_icon,
+                      width: 20,
+                      height: 20,
+                    ),
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: context.tr('saveProject'),
+                    onPressed: () async {
+                      if (controller.isSaving) return;
+                      final success = await controller.saveProject(
+                        immediate: true,
+                        stampStickers: true,
+                        force: true,
+                      );
+                      if (context.mounted) {
+                        Fluttertoast.showToast(
+                          msg: success
+                              ? context.tr('projectSaved')
+                              : context.tr('projectSaveFailed'),
+                          backgroundColor: const Color(0xFF283039),
+                          textColor: Colors.white,
+                          toastLength: Toast.LENGTH_SHORT,
+                        );
+                      }
+                    },
+                  ),
+                  IconButton(
+                    icon: SvgPicture.asset(
+                      AssetConstants.setting_icon,
+                      width: 20,
+                      height: 20,
+                    ),
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _showSettingsSheet(context, controller),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+            );
+  }
+
+  Widget _buildUndoRedo(EditorController controller) {
+    return ListenableBuilder(
+                    listenable: controller.drawingController,
+                    builder: (context, _) {
+                      final bool canUndo = controller.drawingController
+                          .canUndo();
+                      final bool canRedo = controller.drawingController
+                          .canRedo();
+
+                      return Container(
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Undo
+                            Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: const BorderRadius.horizontal(
+                                  left: Radius.circular(16),
+                                ),
+                                onTap: canUndo
+                                    ? () => controller.drawingController.undo()
+                                    : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  child: Icon(
+                                    Icons.undo_rounded,
+                                    size: 19,
+                                    color: canUndo
+                                        ? ColorConstants.darkText
+                                        : const Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // Divider
+                            Container(
+                              width: 1,
+                              height: 14,
+                              color: const Color(0xFFE2E8F0),
+                            ),
+                            // Redo
+                            Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: const BorderRadius.horizontal(
+                                  right: Radius.circular(16),
+                                ),
+                                onTap: canRedo
+                                    ? () => controller.drawingController.redo()
+                                    : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  child: Icon(
+                                    Icons.redo_rounded,
+                                    size: 19,
+                                    color: canRedo
+                                        ? ColorConstants.darkText
+                                        : const Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+  }
+
+  /// Opens the full size / opacity / strength popup with presets, the
+  /// stabilizer and the fill tolerance.
+  Widget _buildSizeMenu(EditorController controller) {
+    return ValueListenableBuilder<DrawConfig>(
                     valueListenable: controller.drawingController.drawConfig,
                     builder: (context, config, child) {
                       final showSize = config.contentType != Lasso;
                       if (!showSize) return const SizedBox.shrink();
 
                       return MenuAnchor(
+                        controller: _sizeMenuController,
                         style: MenuStyle(
                           padding: WidgetStateProperty.all(EdgeInsets.zero),
                           shape: WidgetStateProperty.all(
@@ -1464,72 +1963,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                                   }
                                 },
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 4.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: const Color(0xFFE2E8F0),
-                                      width: 1.0,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SvgPicture.asset(
-                                        (controller.activeCategory == 'Blur' ||
-                                                config.contentType ==
-                                                    BlurContent)
-                                            ? AssetConstants.blur_icon
-                                            : (controller.activeCategory ==
-                                                      'Smudge' ||
-                                                  config.contentType ==
-                                                      SmudgeContent)
-                                            ? AssetConstants.smudge_icon
-                                            : AssetConstants.stock_icon,
-                                        width: 14,
-                                        height: 14,
-                                        colorFilter: const ColorFilter.mode(
-                                          Color(0xFF475569),
-                                          BlendMode.srcIn,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        (controller.activeCategory == 'Blur' ||
-                                                config.contentType ==
-                                                    BlurContent)
-                                            ? '${context.tr('blur')} • ${(controller.blurStrength * 100).round()}%'
-                                            : (controller.activeCategory ==
-                                                      'Smudge' ||
-                                                  config.contentType ==
-                                                      SmudgeContent)
-                                            ? '${context.tr('smudge')} • ${(controller.smudgeStrength * 100).round()}%'
-                                            : '${controller.globalStrokeWidth.round()}px',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF334155),
-                                        ),
-                                      ),
-                                      if (DrawingController
-                                                  .stabilizerStrength >
-                                              0.0 &&
-                                          DrawingController.isStabilizableContent(
-                                            controller.drawingController
-                                                .currentContent,
-                                          )) ...[
-                                        const SizedBox(width: 3),
-                                        const Icon(
-                                          Icons.gesture_rounded,
-                                          size: 13,
-                                          color: ColorConstants.accent,
-                                        ),
-                                      ],
-                                    ],
+                                  key: const ValueKey<String>('brush_options'),
+                                  width: 40,
+                                  height: EditorViewLayout.optionsRow,
+                                  color: Colors.transparent,
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.tune_rounded,
+                                    size: 20,
+                                    // Accent = the stabilizer is on.
+                                    color: DrawingController
+                                                    .stabilizerStrength >
+                                                0.0 &&
+                                            DrawingController
+                                                .isStabilizableContent(
+                                              controller.drawingController
+                                                  .currentContent,
+                                            )
+                                        ? ColorConstants.accent
+                                        : const Color(0xFF475569),
                                   ),
                                 ),
                               );
@@ -2344,418 +2796,171 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         ],
                       );
                     },
-                  ),
-                  const Spacer(),
+                  );
+  }
 
-                  ListenableBuilder(
-                    listenable: controller.drawingController,
-                    builder: (context, _) {
-                      final bool canUndo = controller.drawingController
-                          .canUndo();
-                      final bool canRedo = controller.drawingController
-                          .canRedo();
+  /// Colour shown on the colour button (the active object's, or the brush's).
+  Color _activeColor(EditorController controller, DrawConfig config) {
+    final Object? sticker = controller.activeSticker;
+    if (sticker is ActiveTextSticker) return sticker.color;
+    if (sticker is ActiveShapeSticker) return sticker.content.paint.color;
+    if (sticker is ActiveStraightLineSticker) return sticker.paint.color;
+    if (sticker is ActiveFreehandLineSticker) {
+      return sticker.content.paint.color;
+    }
+    return config.color;
+  }
 
-                      return Container(
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // Undo
-                            Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: const BorderRadius.horizontal(
-                                  left: Radius.circular(16),
-                                ),
-                                onTap: canUndo
-                                    ? () => controller.drawingController.undo()
-                                    : null,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
-                                  ),
-                                  child: Icon(
-                                    Icons.undo_rounded,
-                                    size: 19,
-                                    color: canUndo
-                                        ? ColorConstants.darkText
-                                        : const Color(0xFFCBD5E1),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // Divider
-                            Container(
-                              width: 1,
-                              height: 14,
-                              color: const Color(0xFFE2E8F0),
-                            ),
-                            // Redo
-                            Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: const BorderRadius.horizontal(
-                                  right: Radius.circular(16),
-                                ),
-                                onTap: canRedo
-                                    ? () => controller.drawingController.redo()
-                                    : null,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
-                                  ),
-                                  child: Icon(
-                                    Icons.redo_rounded,
-                                    size: 19,
-                                    color: canRedo
-                                        ? ColorConstants.darkText
-                                        : const Color(0xFFCBD5E1),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                  ValueListenableBuilder<Matrix4>(
-                    valueListenable: _transformationController,
-                    builder: (context, matrix, child) {
-                      final bool isTransformed = !matrix.isIdentity();
-                      if (!isTransformed) {
-                        return const SizedBox.shrink();
-                      }
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const SizedBox(width: 4),
-                          IconButton(
-                            icon: SvgPicture.asset(
-                              AssetConstants.expander_icon,
-                              width: 20,
-                              height: 20,
-                            ),
-                            padding: const EdgeInsets.all(6),
-                            constraints: const BoxConstraints(
-                              minWidth: 36,
-                              minHeight: 36,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _resetBoard,
-                            tooltip: 'Reset Zoom / Position',
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                  IconButton(
-                    icon: SvgPicture.asset(
-                      AssetConstants.save_icon,
-                      width: 20,
-                      height: 20,
-                    ),
-                    padding: const EdgeInsets.all(6),
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: context.tr('saveProject'),
-                    onPressed: () async {
-                      if (controller.isSaving) return;
-                      final success = await controller.saveProject(
-                        immediate: true,
-                        stampStickers: true,
-                        force: true,
-                      );
-                      if (context.mounted) {
-                        Fluttertoast.showToast(
-                          msg: success
-                              ? context.tr('projectSaved')
-                              : context.tr('projectSaveFailed'),
-                          backgroundColor: const Color(0xFF283039),
-                          textColor: Colors.white,
-                          toastLength: Toast.LENGTH_SHORT,
-                        );
-                      }
-                    },
-                  ),
-                  IconButton(
-                    icon: SvgPicture.asset(
-                      AssetConstants.setting_icon,
-                      width: 20,
-                      height: 20,
-                    ),
-                    padding: const EdgeInsets.all(6),
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _showSettingsSheet(context, controller),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-              ),
+  Future<void> _openExport(EditorController controller) {
+    controller.isTextToolSelected = false;
+    return ExportLauncher.open(context, controller);
+  }
+
+  static const Set<String> _toolsWithoutSliders = <String>{
+    'Lasso',
+    'Select',
+    'Eyedropper',
+    'Text',
+  };
+
+  /// Size and opacity (or strength) sliders, always in reach.
+  Widget _buildQuickSliders(EditorController controller) {
+    return ValueListenableBuilder<DrawConfig>(
+      valueListenable: controller.drawingController.drawConfig,
+      builder: (context, config, _) {
+        const Color iconColor = Color(0xFF475569);
+        final bool isBlur = controller.activeCategory == 'Blur';
+        final bool isSmudge = controller.activeCategory == 'Smudge';
+        final bool isFill = controller.activeCategory == 'Paint';
+        final double width = controller.globalStrokeWidth;
+
+        final Widget second;
+        if (isBlur || isSmudge) {
+          final double strength =
+              isBlur ? controller.blurStrength : controller.smudgeStrength;
+          second = QuickSlider(
+            key: const ValueKey<String>('quick_strength'),
+            icon: SvgPicture.asset(
+              isBlur ? AssetConstants.blur_icon : AssetConstants.smudge_icon,
+              width: 15,
+              height: 15,
+              colorFilter: const ColorFilter.mode(iconColor, BlendMode.srcIn),
             ),
-          ),
-        ),
-        body: AnnotatedRegion<SystemUiOverlayStyle>(
-          value: CustomAppBarTheme.lightSystemUiOverlayStyle,
-          child: SafeArea(
-            child: Stack(
+            semanticLabel: context.tr(isBlur ? 'blur' : 'smudge'),
+            value: strength,
+            min: 0.0,
+            max: 1.0,
+            valueText: '${(strength * 100).round()}%',
+            onChanged: (double v) {
+              if (isBlur) {
+                controller.blurStrength = v;
+              } else {
+                controller.smudgeStrength = v;
+              }
+            },
+          );
+        } else {
+          second = QuickSlider(
+            key: const ValueKey<String>('quick_opacity'),
+            icon: const Icon(Icons.opacity_rounded, size: 16, color: iconColor),
+            semanticLabel: context.tr('opacity'),
+            value: controller.colorOpacity,
+            min: 0.05,
+            max: 1.0,
+            valueText: '${(controller.colorOpacity * 100).round()}%',
+            onChanged: (double v) {
+              controller.colorOpacity = v;
+              controller.drawingController.setStyle(
+                color: config.color.withValues(alpha: v),
+              );
+            },
+          );
+        }
+
+        return Container(
+          height: EditorViewLayout.optionsRow,
+          color: Colors.white.withValues(alpha: 0.94),
+          alignment: Alignment.center,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Row(
               children: [
-                Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (_) {
-                    if (controller.fastScrollNotifier.value.isVisible) {
-                      controller.fastScrollNotifier.value =
-                          controller.fastScrollNotifier.value.copyWith(
-                        isVisible: false,
-                      );
-                    }
-                  },
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: ColorConstants.selected_type,
-                          ),
-                          child: CanvasArea(
-                            projectId: widget.projectId,
-                            transformationController: _transformationController,
-                          ),
+                // Size does not matter for the paint bucket.
+                if (!isFill)
+                  Expanded(
+                    child: QuickSlider(
+                      key: const ValueKey<String>('quick_size'),
+                      icon: SvgPicture.asset(
+                        AssetConstants.stock_icon,
+                        width: 14,
+                        height: 14,
+                        colorFilter: const ColorFilter.mode(
+                          iconColor,
+                          BlendMode.srcIn,
                         ),
                       ),
-                      ToolbarPanel(projectId: widget.projectId),
-                      const SizedBox(height: 80),
-                    ],
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: TimelinePanel(projectId: widget.projectId),
-                ),
-                // Floating Fast-Scroll Frame Counter Overlay (matches reference design)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 190.0,
-                  child: Center(
-                    child: FastScrollCounterOverlay(
-                      notifier: controller.fastScrollNotifier,
-                    ),
-                  ),
-                ),
-                if (controller.activeCategory == 'Brush')
-                  Positioned(
-                    left:
-                        (_brushPanelPosition?.dx ??
-                                (MediaQuery.of(context).size.width -
-                                    44.0 -
-                                    16.0))
-                            .clamp(
-                              2.0,
-                              (MediaQuery.of(context).size.width - 44.0 - 2.0)
-                                  .clamp(2.0, 4000.0),
-                            ),
-                    top: (_brushPanelPosition?.dy ?? 12.0).clamp(
-                      0.0,
-                      (MediaQuery.of(context).size.height - 140.0).clamp(
-                        0.0,
-                        4000.0,
-                      ),
-                    ),
-                    child: _buildRightVerticalPanel(controller),
-                  ),
-                if (controller.activeCategory == 'Brush' &&
-                    _isRulerMenuExpanded &&
-                    controller.drawingController.rulerConfig.value.type !=
-                        RulerType.none)
-                  if (_rulerBarPosition == null)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 155.0,
-                      child: Center(
-                        child: _buildHorizontalRulerBar(controller),
-                      ),
-                    )
-                  else
-                    Positioned(
-                      left: _rulerBarPosition!.dx.clamp(
-                        8.0,
-                        MediaQuery.of(context).size.width -
-                            (_isRulerBarCollapsed ? 110.0 : 328.0) -
-                            8.0,
-                      ),
-                      top: _rulerBarPosition!.dy.clamp(
-                        10.0,
-                        MediaQuery.of(context).size.height -
-                            MediaQuery.of(context).padding.top -
-                            50.0 -
-                            MediaQuery.of(context).padding.bottom -
-                            140.0,
-                      ),
-                      child: _buildHorizontalRulerBar(controller),
-                    ),
-                if (controller.showLayerPanel)
-                  Positioned(
-                    left:
-                        controller.layersPanelPosition?.dx ??
-                        (MediaQuery.of(context).size.width - 250 - 16),
-                    top:
-                        controller.layersPanelPosition?.dy ??
-                        (MediaQuery.of(context).size.height - 480),
-                    child: LayerPanel(
-                      controller: controller.drawingController,
-                      onClose: () {
-                        controller.showLayerPanel = false;
-                      },
-                      onHeaderDrag: (details) {
-                        final double currentX =
-                            controller.layersPanelPosition?.dx ??
-                            (MediaQuery.of(context).size.width - 250 - 16);
-                        final double currentY =
-                            controller.layersPanelPosition?.dy ??
-                            (MediaQuery.of(context).size.height - 480);
-
-                        final double newX = (currentX + details.delta.dx).clamp(
-                          0.0,
-                          MediaQuery.of(context).size.width - 250,
-                        );
-                        final double newY = (currentY + details.delta.dy).clamp(
-                          MediaQuery.of(context).padding.top,
-                          MediaQuery.of(context).size.height - 180,
-                        );
-
-                        controller.layersPanelPosition = Offset(newX, newY);
+                      semanticLabel: context.tr('size'),
+                      value: width,
+                      min: 1.0,
+                      max: 50.0,
+                      valueText: '${width.round()}px',
+                      onChanged: (double v) {
+                        controller.globalStrokeWidth = v;
+                        controller.drawingController.setStyle(strokeWidth: v);
                       },
                     ),
                   ),
-                if (controller.activeCategory == 'Lasso' &&
-                    controller.activeSticker == null &&
-                    controller.canPasteLassoSelection)
-                  Positioned(
-                    bottom: 160,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                            color: const Color(
-                              0xFFFF9318,
-                            ).withValues(alpha: 0.6),
-                            width: 1.5,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.12),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              InkWell(
-                                borderRadius: const BorderRadius.horizontal(
-                                  left: Radius.circular(24),
-                                ),
-                                onTap: () async {
-                                  final ok = await controller
-                                      .pasteLassoSelection();
-                                  if (ok && context.mounted) {
-                                    Fluttertoast.showToast(
-                                      msg: context.tr('selectionPasted'),
-                                      backgroundColor: const Color(0xFFFF9318),
-                                      textColor: Colors.white,
-                                      toastLength: Toast.LENGTH_SHORT,
-                                    );
-                                  }
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 14,
-                                    right: 10,
-                                    top: 8,
-                                    bottom: 8,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.paste_rounded,
-                                        size: 18,
-                                        color: Color(0xFFFF9318),
-                                      ),
-                                      SizedBox(width: 8),
-                                      Text(
-                                        context.tr('paste'),
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: Color(0xFF1E293B),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                height: 18,
-                                width: 1,
-                                color: Colors.grey.withValues(alpha: 0.3),
-                              ),
-                              InkWell(
-                                borderRadius: const BorderRadius.horizontal(
-                                  right: Radius.circular(24),
-                                ),
-                                onTap: () {
-                                  controller.clearLassoClipboard();
-                                },
-                                child: const Padding(
-                                  padding: EdgeInsets.only(
-                                    left: 8,
-                                    right: 12,
-                                    top: 8,
-                                    bottom: 8,
-                                  ),
-                                  child: Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                Expanded(child: second),
+                _buildSizeMenu(controller),
               ],
             ),
           ),
-        ),
-      ),
+        );
+      },
+    );
+  }
+
+  /// Faint back / undo / redo buttons shown while the tools are hidden.
+  Widget _buildGhostTopButtons(EditorController controller) {
+    return ListenableBuilder(
+      listenable: controller.drawingController,
+      builder: (context, _) {
+        final bool canUndo = controller.drawingController.canUndo();
+        final bool canRedo = controller.drawingController.canRedo();
+        const Color color = Color(0xFF334155);
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EditorGhostButton(
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onTap: () => _handleBack(context, controller),
+              child: const Icon(
+                Icons.arrow_back_ios_new_rounded,
+                size: 16,
+                color: color,
+              ),
+            ),
+            EditorGhostButton(
+              tooltip: context.tr('undo'),
+              onTap: canUndo ? () => controller.drawingController.undo() : null,
+              child: Icon(
+                Icons.undo_rounded,
+                size: 20,
+                color: canUndo ? color : const Color(0xFFCBD5E1),
+              ),
+            ),
+            EditorGhostButton(
+              tooltip: context.tr('redo'),
+              onTap: canRedo ? () => controller.drawingController.redo() : null,
+              child: Icon(
+                Icons.redo_rounded,
+                size: 20,
+                color: canRedo ? color : const Color(0xFFCBD5E1),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

@@ -1247,4 +1247,11 @@ const Map<String, String> ruTranslations = {
   'stab_strong': 'Сильно',
   'previewSoundOn': 'Звук вкл.',
   'previewSoundOff': 'Звук выкл.',
+  'tools': 'Инструменты',
+  'swap': 'Сменить',
+  'hide': 'Скрыть',
+  'show': 'Показать',
+  'onionOn': 'Калька включена',
+  'onionOff': 'Калька выключена',
+  'toolsSelectAnimate': 'Выделение и анимация',
 };

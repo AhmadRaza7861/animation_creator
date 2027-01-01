@@ -1247,4 +1247,11 @@ const Map<String, String> frTranslations = {
   'stab_strong': 'Fort',
   'previewSoundOn': 'Son activé',
   'previewSoundOff': 'Son coupé',
+  'tools': 'Outils',
+  'swap': 'Permuter',
+  'hide': 'Masquer',
+  'show': 'Afficher',
+  'onionOn': 'Pelure d\'oignon activée',
+  'onionOff': 'Pelure d\'oignon désactivée',
+  'toolsSelectAnimate': 'Sélection et animation',
 };

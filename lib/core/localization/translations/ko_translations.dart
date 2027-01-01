@@ -1247,4 +1247,11 @@ const Map<String, String> koTranslations = {
   'stab_strong': '강하게',
   'previewSoundOn': '소리 켜짐',
   'previewSoundOff': '소리 꺼짐',
+  'tools': '도구',
+  'swap': '전환',
+  'hide': '숨기기',
+  'show': '표시',
+  'onionOn': '어니언 스킨 켜짐',
+  'onionOff': '어니언 스킨 꺼짐',
+  'toolsSelectAnimate': '선택 및 애니메이션',
 };

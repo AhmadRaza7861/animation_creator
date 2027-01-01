@@ -1247,4 +1247,11 @@ const Map<String, String> trTranslations = {
   'stab_strong': 'Güçlü',
   'previewSoundOn': 'Ses açık',
   'previewSoundOff': 'Ses kapalı',
+  'tools': 'Araçlar',
+  'swap': 'Değiştir',
+  'hide': 'Gizle',
+  'show': 'Göster',
+  'onionOn': 'Soğan zarı açık',
+  'onionOff': 'Soğan zarı kapalı',
+  'toolsSelectAnimate': 'Seç ve canlandır',
 };

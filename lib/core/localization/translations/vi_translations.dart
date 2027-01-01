@@ -1247,4 +1247,11 @@ const Map<String, String> viTranslations = {
   'stab_strong': 'Mạnh',
   'previewSoundOn': 'Bật âm thanh',
   'previewSoundOff': 'Tắt âm thanh',
+  'tools': 'Công cụ',
+  'swap': 'Đổi',
+  'hide': 'Ẩn',
+  'show': 'Hiện',
+  'onionOn': 'Đã bật onion skin',
+  'onionOff': 'Đã tắt onion skin',
+  'toolsSelectAnimate': 'Chọn & tạo chuyển động',
 };

@@ -1247,4 +1247,11 @@ const Map<String, String> hiTranslations = {
   'stab_strong': 'तेज़',
   'previewSoundOn': 'आवाज़ चालू',
   'previewSoundOff': 'आवाज़ बंद',
+  'tools': 'टूल',
+  'swap': 'बदलें',
+  'hide': 'छिपाएं',
+  'show': 'दिखाएं',
+  'onionOn': 'अनियन स्किन चालू',
+  'onionOff': 'अनियन स्किन बंद',
+  'toolsSelectAnimate': 'चुनें और एनिमेट करें',
 };

@@ -201,6 +201,7 @@ class TimelinePanel extends ConsumerWidget {
       onReorder: (oldIdx, newIdx) => controller.reorderFrames(oldIdx, newIdx),
       globalBackground: controller.globalBackground,
       layerCount: controller.drawingController.layers.length,
+      showLayersButton: false,
       drawingController: controller.drawingController,
       onOpenAudioStudio: () {
         controller.isAudioStudioOpen = true;
